@@ -1,6 +1,6 @@
 ---
 name: take-my-browser
-description: Fast, token-efficient Universal Browser automation (v5.0.0 / extension v0.8.0; works across Chrome/Edge/Brave/Arc/Opera/Vivaldi via Extension or Direct CDP --autoConnect, Firefox/Zen/Floorp via WebDriver BiDi, and macOS Safari; 36 tools in full profile, 7 core tools in compact profile). Run 300s persistent browser_run scripts with Probe-1-then-Batch loops, scoped locator.ariaSnapshot(), local saveFile/readFile/saveScreenshot with auto-reported saved_files, parallel browser.tabs.content(), network responseBody() capture, elementScreenshot(), Set-of-Mark screenshot({ labels: true }), keyEvents typing, React/Vue/Svelte sourceLocation() inspection, Isolated World evaluate({ world: "isolated" }), CDP firewall & Visibility Guard.
+description: "Fast, token-efficient Universal Browser automation (v5.0.0 / extension v0.8.0; works across Chrome/Edge/Brave/Arc/Opera/Vivaldi via Extension or Direct CDP --autoConnect, Firefox/Zen/Floorp via WebDriver BiDi, and macOS Safari; 36 tools in full profile, 7 core tools in compact profile). Run 300s persistent browser_run scripts with Probe-1-then-Batch loops, scoped locator.ariaSnapshot(), local saveFile/readFile/saveScreenshot with auto-reported saved_files, parallel browser.tabs.content(), network responseBody() capture, elementScreenshot(), Set-of-Mark screenshot badges, keyEvents typing, React/Vue/Svelte sourceLocation() inspection, Isolated World evaluate(), CDP firewall & Visibility Guard."
 ---
 
 # take-my-browser (v5.0.0)
