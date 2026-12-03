@@ -11,7 +11,7 @@ interface LightFloodFooterProps {
   onFooterDark?: (dark: boolean) => void;
 }
 
-const WORDMARK_CHARS = [..."browser-use"];
+const WORDMARK_CHARS = [..."take-my-browser"];
 
 export function LightFloodFooter({ onTuckChange, onFooterDark }: LightFloodFooterProps) {
   const sceneRef = useRef<HTMLDivElement>(null);
@@ -163,8 +163,8 @@ export function LightFloodFooter({ onTuckChange, onFooterDark }: LightFloodFoote
 
       <footer className="site-footer">
         <div className="foot-cta wrap">
-          <h2>Install codex-browser-use in one command.</h2>
-          <p>Free, open-source MIT software. Runs locally on Node.js and your own Chrome.</p>
+          <h2>Give your agent real Chrome.</h2>
+          <p>Free, local, MIT open source. Works with any MCP agent.</p>
 
           <div className="cli-wrap mt-7">
             <button
@@ -194,7 +194,7 @@ export function LightFloodFooter({ onTuckChange, onFooterDark }: LightFloodFoote
           <div className="flex flex-col gap-3">
             <a href="#top" className="nav-logo" aria-label="Back to top">
               <img src="./assets/logo.png" alt="" width={22} height={22} loading="lazy" />
-              <span>codex-browser-use</span>
+              <span>take-my-browser</span>
             </a>
             <p className="text-[14px] text-[#ebf3ff]/75 max-w-[28ch] m-0">
               Your real Chrome browser for any AI coding agent. MIT Licensed.

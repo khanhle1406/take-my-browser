@@ -2,8 +2,8 @@
 /**
  * Live Chrome agent regression benchmark comparing:
  *   - `codex_native`: Codex CLI with its bundled Chrome plugin (`node_repl:js`)
- *   - `codex_mcp`:    Codex CLI on the exact same model wired to `codex-browser-use` (`--profile compact`)
- *   - `agy_mcp`:      Antigravity CLI wired to `codex-browser-use`
+ *   - `codex_mcp`:    Codex CLI on the exact same model wired to `take-my-browser` (`--profile compact`)
+ *   - `agy_mcp`:      Antigravity CLI wired to `take-my-browser`
  *
  * Usage:
  *   node bench/agent-benchmark.mjs [--mode same-model|head-to-head|all] [--model gpt-6.1-terra] [--reasoning medium] [--agy-model gemini-3.8-flash-medium] [--out DIR]
@@ -539,7 +539,7 @@ async function main() {
         srv.baseUrl,
         dir,
         "Bench Codex Native",
-        `Tool routing: Use ONLY Codex's built-in "chrome" plugin (${skillPath}) via mcp__node_repl__js (setupBrowserRuntime -> agent.browsers.get("chrome")). Ignore codex-browser-use and browser-routing skills completely.`,
+        `Tool routing: Use ONLY Codex's built-in "chrome" plugin (${skillPath}) via mcp__node_repl__js (setupBrowserRuntime -> agent.browsers.get("chrome")). Ignore take-my-browser and browser-routing skills completely.`,
       );
       const proc = await runProcess(codexBin, [
         "exec", "-m", opts.model, "-c", `model_reasoning_effort=${JSON.stringify(opts.reasoning)}`,
@@ -591,7 +591,7 @@ async function main() {
       });
       const stats = await (await fetch(`${srv.baseUrl}/__bench/stats`)).json();
       summary.tracks.codex_mcp = summarizeTrack(
-        `${opts.model} (${opts.reasoning}) + codex-browser-use`,
+        `${opts.model} (${opts.reasoning}) + take-my-browser`,
         proc,
         stats,
         await parseCodexEvents(proc),
@@ -610,7 +610,7 @@ async function main() {
         dir,
         "Bench AGY",
         [
-          `Tool routing: Use ONLY the "browser-use" MCP server (following ${path.join(os.homedir(), ".gemini/config/skills/codex-browser-use/SKILL.md")}).`,
+          `Tool routing: Use ONLY the "browser-use" MCP server (following ${path.join(os.homedir(), ".gemini/config/skills/take-my-browser/SKILL.md")}).`,
           `Read MCP tool schemas as needed from ${path.join(os.homedir(), ".gemini/antigravity-cli/mcp/browser-use/")} (such as browser_run.json, browser_batch.json, browser_get_state.json, browser_end_turn.json) and invoke them with call_mcp_tool (ServerName: "browser-use").`,
           `Do NOT use built-in open_browser_url, browser_click_element, browser_input, execute_browser_javascript, or read_browser_page.`,
         ].join(" "),
@@ -630,7 +630,7 @@ async function main() {
       });
       const stats = await (await fetch(`${srv.baseUrl}/__bench/stats`)).json();
       summary.tracks.agy_mcp = summarizeTrack(
-        `${opts.agyModel} + codex-browser-use`,
+        `${opts.agyModel} + take-my-browser`,
         proc,
         stats,
         parseAgyEvents(proc),

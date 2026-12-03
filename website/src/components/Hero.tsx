@@ -199,7 +199,7 @@ export function Hero() {
           </h1>
 
           <p className="hero-sub">
-            One local bridge lets Claude Code, Codex and Cursor use the Chrome you are already signed in to, cleanly and fast.
+            One local MCP bridge for Chrome. Keep your logins, skip the bloat.
           </p>
 
           <div className="hero-actions">

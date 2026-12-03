@@ -7,7 +7,7 @@ const TEXT_PRUNABLE_PARENT_ROLES = new Set([
 const STATEFUL_PROPERTIES = new Set([
   "checked", "disabled", "editable", "expanded", "focused", "haspopup",
   "invalid", "modal", "multiselectable", "pressed", "readonly", "required",
-  "selected",
+  "selected", "unhittable",
 ]);
 
 const INTERACTIVE_ROLES = new Set([
@@ -23,8 +23,28 @@ const STRUCTURAL_LANDMARK_ROLES = new Set([
 ]);
 
 const COLLAPSIBLE_ITEM_ROLES = new Set([
-  "listitem", "row", "option", "treeitem",
+  "listitem", "row", "treeitem",
 ]);
+
+const COLLAPSIBLE_CARD_ROLES = new Set([
+  "link", "article", "region", "generic",
+]);
+
+function resolveCollapsePolicy(nodes, collapseRepeated) {
+  if (collapseRepeated === true) {
+    return { itemThreshold: 5, itemHeadKeep: 3, cardThreshold: 8, cardHeadKeep: 4, optionThreshold: 5, optionHeadKeep: 3 };
+  }
+  const count = Array.isArray(nodes) ? nodes.length : 0;
+  const threshold = count <= 500 ? 20 : 16;
+  return {
+    itemThreshold: threshold,
+    itemHeadKeep: 5,
+    cardThreshold: threshold,
+    cardHeadKeep: 5,
+    optionThreshold: 40,
+    optionHeadKeep: 12,
+  };
+}
 
 /**
  * Determine whether a node carries focused, editable, valued, selected, or checked state.
@@ -212,6 +232,94 @@ function buildAxTreeGraph(nodes) {
 }
 
 /**
+ * Compute a structural signature (first <= 8 non-transparent descendant roles) for
+ * transparent `generic` containers so repeated grid/list row wrappers collapse cleanly.
+ * Returns `null` for trivial single-leaf or empty layout wrappers.
+ * @param {Record<string, any>} rootNode
+ * @param {Map<string, Record<string, any>>} byId
+ * @param {Map<string, Array<Record<string, any>>>} children
+ * @param {(node: Record<string, any>, role: string, name: string, value: string) => boolean} isTransparentFn
+ * @param {number} maxTextLength
+ * @returns {string|null}
+ */
+function genericSubtreeSignature(rootNode, byId, children, isTransparentFn, maxTextLength) {
+  const firstChildren = Array.isArray(rootNode?.childIds) && rootNode.childIds.length > 0
+    ? rootNode.childIds.map((id) => byId.get(id)).filter(Boolean)
+    : children.get(rootNode.nodeId) ?? [];
+  if (firstChildren.length === 0) return null;
+  const roles = [];
+  const stack = [...firstChildren].reverse();
+  const seen = new Set([rootNode.nodeId]);
+  let visited = 0;
+  while (stack.length > 0 && visited < 48 && roles.length < 8) {
+    const curr = stack.pop();
+    if (!curr || typeof curr.nodeId !== "string" || seen.has(curr.nodeId)) continue;
+    seen.add(curr.nodeId);
+    visited += 1;
+    const role = curr.role?.value ?? "unknown";
+    const name = truncateText(normalizeText(curr.name?.value), maxTextLength);
+    const value = truncateText(normalizeText(curr.value?.value), maxTextLength);
+    if (!isTransparentFn(curr, role, name, value)) {
+      roles.push(role);
+      continue;
+    }
+    const grand = Array.isArray(curr.childIds) && curr.childIds.length > 0
+      ? curr.childIds.map((id) => byId.get(id)).filter(Boolean)
+      : children.get(curr.nodeId) ?? [];
+    for (let i = grand.length - 1; i >= 0; i--) stack.push(grand[i]);
+  }
+  return roles.length >= 2 ? roles.join("|") : null;
+}
+
+/**
+ * Collapse runs of > 20 consecutive transparent `generic` or `none` siblings sharing
+ * the same repeated structural signature, preserving the first 3 and last 1 entries.
+ */
+function collapseRepeatedGenericSiblings(items, byId, children, isTransparentFn, maxTextLength) {
+  if (!Array.isArray(items) || items.length <= 20) return items;
+  const sigCache = new Map();
+  const getSig = (node) => {
+    if (!node || node.__omittedMarker || typeof node.nodeId !== "string") return null;
+    if (sigCache.has(node.nodeId)) return sigCache.get(node.nodeId);
+    const role = node.role?.value ?? "unknown";
+    let sig = null;
+    if (role === "generic" || role === "none") {
+      const name = truncateText(normalizeText(node.name?.value), maxTextLength);
+      const value = truncateText(normalizeText(node.value?.value), maxTextLength);
+      if (isTransparentFn(node, role, name, value)) {
+        sig = genericSubtreeSignature(node, byId, children, isTransparentFn, maxTextLength);
+      }
+    }
+    sigCache.set(node.nodeId, sig);
+    return sig;
+  };
+  const out = [];
+  let i = 0;
+  while (i < items.length) {
+    const sig = getSig(items[i]);
+    if (!sig) {
+      out.push(items[i]);
+      i += 1;
+      continue;
+    }
+    let j = i + 1;
+    while (j < items.length && getSig(items[j]) === sig) {
+      j += 1;
+    }
+    const runLen = j - i;
+    if (runLen <= 20) {
+      for (let k = i; k < j; k++) out.push(items[k]);
+    } else {
+      out.push(items[i], items[i + 1], items[i + 2]);
+      out.push({ __omittedMarker: true, text: `... (+${runLen - 4} similar items omitted)` });
+      out.push(items[j - 1]);
+    }
+    i = j;
+  }
+  return out;
+}
+
+/**
  * Resolve ordered children of a node, optionally unwrapping transparent nodes
  * so consecutive repeated items under generic wrappers stay grouped at one depth.
  * @param {Array<Record<string, any>>} rawList
@@ -225,11 +333,17 @@ function buildAxTreeGraph(nodes) {
 function resolveSequenceNodes(rawList, byId, children, isTransparentFn, maxTextLength, unwrapTransparent) {
   if (!unwrapTransparent) return rawList;
   const out = [];
-  const stack = [...rawList].reverse();
+  const collapsedRoot = collapseRepeatedGenericSiblings(rawList, byId, children, isTransparentFn, maxTextLength);
+  const stack = [...collapsedRoot].reverse();
   const seen = new Set();
   while (stack.length > 0) {
     const curr = stack.pop();
-    if (!curr || (typeof curr.nodeId === "string" && seen.has(curr.nodeId))) continue;
+    if (!curr) continue;
+    if (curr.__omittedMarker) {
+      out.push(curr);
+      continue;
+    }
+    if (typeof curr.nodeId === "string" && seen.has(curr.nodeId)) continue;
     if (typeof curr.nodeId === "string") seen.add(curr.nodeId);
     const role = curr.role?.value ?? "unknown";
     const name = truncateText(normalizeText(curr.name?.value), maxTextLength);
@@ -238,7 +352,8 @@ function resolveSequenceNodes(rawList, byId, children, isTransparentFn, maxTextL
       const grand = Array.isArray(curr.childIds) && curr.childIds.length > 0
         ? curr.childIds.map((id) => byId.get(id)).filter(Boolean)
         : children.get(curr.nodeId) ?? [];
-      for (let i = grand.length - 1; i >= 0; i--) stack.push(grand[i]);
+      const collapsedGrand = collapseRepeatedGenericSiblings(grand, byId, children, isTransparentFn, maxTextLength);
+      for (let i = collapsedGrand.length - 1; i >= 0; i--) stack.push(collapsedGrand[i]);
     } else {
       out.push(curr);
     }
@@ -265,8 +380,8 @@ function shouldKeepInteractiveNode(node, role, name, interactiveMeta, includeRoo
 }
 
 /**
- * Traverse a sibling sequence, collapsing runs of > 5 consecutive items sharing
- * a collapsible role (`listitem`, `row`, `option`, `treeitem`) when enabled.
+ * Traverse a sibling sequence, collapsing long runs of repeated items/cards/options
+ * according to the resolved collapse policy when enabled.
  */
 function visitCollapsibleSequence({
   items,
@@ -274,6 +389,7 @@ function visitCollapsibleSequence({
   indentOffset = 0,
   ancestor,
   shouldCollapse,
+  collapsePolicy,
   maxLines,
   lines,
   setTruncated,
@@ -284,10 +400,32 @@ function visitCollapsibleSequence({
     for (const item of items) visitNode(item, depth, ancestor);
     return;
   }
+  const policy = collapsePolicy || { itemThreshold: 5, itemHeadKeep: 3, cardThreshold: 8, cardHeadKeep: 4, optionThreshold: 40, optionHeadKeep: 12 };
   let i = 0;
   while (i < items.length && !isTruncated()) {
+    if (items[i]?.__omittedMarker) {
+      if (lines.length >= maxLines) {
+        setTruncated();
+        return;
+      }
+      lines.push(`${"  ".repeat(indentOffset + depth)}${items[i].text}`);
+      i += 1;
+      continue;
+    }
     const role = items[i].role?.value ?? "unknown";
-    if (!COLLAPSIBLE_ITEM_ROLES.has(role)) {
+    let threshold = null;
+    let headKeep = 3;
+    if (role === "option") {
+      threshold = policy.optionThreshold;
+      headKeep = policy.optionHeadKeep;
+    } else if (COLLAPSIBLE_ITEM_ROLES.has(role)) {
+      threshold = policy.itemThreshold;
+      headKeep = policy.itemHeadKeep;
+    } else if (COLLAPSIBLE_CARD_ROLES.has(role)) {
+      threshold = policy.cardThreshold;
+      headKeep = policy.cardHeadKeep;
+    }
+    if (threshold === null) {
       visitNode(items[i], depth, ancestor);
       i += 1;
       continue;
@@ -297,16 +435,17 @@ function visitCollapsibleSequence({
       j += 1;
     }
     const runLen = j - i;
-    if (runLen <= 5) {
+    if (runLen <= threshold) {
       for (let k = i; k < j; k++) visitNode(items[k], depth, ancestor);
     } else {
-      for (let k = i; k < i + 3; k++) visitNode(items[k], depth, ancestor);
-      if (!isTruncated()) {
+      const linesBeforeHead = lines.length;
+      for (let k = i; k < i + headKeep; k++) visitNode(items[k], depth, ancestor);
+      if (!isTruncated() && lines.length > linesBeforeHead) {
         if (lines.length >= maxLines) {
           setTruncated();
           return;
         }
-        const omitted = runLen - 4;
+        const omitted = runLen - (headKeep + 1);
         lines.push(`${"  ".repeat(indentOffset + depth)}... (+${omitted} similar ${role} items omitted)`);
       }
       if (!isTruncated()) {
@@ -328,7 +467,8 @@ export function buildAxState(nodes, {
   collapseRepeated,
 } = {}) {
   const effectiveMode = mode === "compact" || mode === "interactive" ? mode : "full";
-  const shouldCollapse = collapseRepeated ?? (effectiveMode === "compact");
+  const shouldCollapse = collapseRepeated ?? (effectiveMode !== "full");
+  const collapsePolicy = resolveCollapsePolicy(nodes, collapseRepeated);
   const { byId, children, roots } = buildAxTreeGraph(nodes);
   const isTransparent = (node, role, _name, value) => {
     if (node.ignored === true || role === "none" || role === "LineBreak" || role === "InlineTextBox") {
@@ -435,6 +575,7 @@ export function buildAxState(nodes, {
       depth: childDepth,
       ancestor: nextAncestor,
       shouldCollapse,
+      collapsePolicy,
       maxLines,
       lines,
       setTruncated: () => { truncated = true; },
@@ -449,6 +590,7 @@ export function buildAxState(nodes, {
     depth: baseDepth,
     ancestor: null,
     shouldCollapse,
+    collapsePolicy,
     maxLines,
     lines,
     setTruncated: () => { truncated = true; },
@@ -589,6 +731,16 @@ export function buildAxDiff(previous, current) {
     lines.push("[added]");
     for (const item of added) lines.push(`  + ${item}`);
   }
+  const fullText = current.lines.join("\n");
+  if (fullText.length >= 600 && (lines.join("\n").length >= fullText.length || added.length + changed.length > Math.ceil(total * 0.5))) {
+    return {
+      mode: "full",
+      lines: current.lines,
+      added: added.length,
+      changed: changed.length,
+      removed,
+    };
+  }
   return {
     mode: "diff",
     lines,
@@ -703,9 +855,12 @@ export function formatAriaSnapshot(nodes, {
   collapseRepeated,
   rootBackendDOMNodeId,
   appendTruncatedMarker = true,
+  refMap = null,
+  frameId = null,
 } = {}) {
   const effectiveMode = mode === "compact" || mode === "interactive" ? mode : "full";
-  const shouldCollapse = collapseRepeated ?? (effectiveMode === "compact");
+  const shouldCollapse = collapseRepeated ?? (effectiveMode !== "full");
+  const collapsePolicy = resolveCollapsePolicy(nodes, collapseRepeated);
   const { byId, children, roots } = buildAxTreeGraph(nodes);
   const scopedRoot = Number.isSafeInteger(rootBackendDOMNodeId)
     ? (nodes ?? []).find((n) => n.backendDOMNodeId === rootBackendDOMNodeId) ?? null
@@ -798,9 +953,16 @@ export function formatAriaSnapshot(nodes, {
       } else {
         const propMap = readPropertyMap(node.properties);
         const badges = formatYamlBadges(propMap);
+        let refSuffix = "";
+        if (refMap && Number.isSafeInteger(node.backendDOMNodeId) &&
+            (INTERACTIVE_ROLES.has(role) || hasInteractiveState(value, propMap))) {
+          const refId = refMap.get(`${frameId ?? "main"}:${node.backendDOMNodeId}`);
+          if (refId !== undefined) refSuffix = ` [ref=${refId}]`;
+        }
         let line = `${indent}- ${role}`;
         if (name) line += ` "${name.replaceAll('"', '\\"')}"`;
         line += badges;
+        line += refSuffix;
         if (value && value !== name) line += `: ${value}`;
         lines.push(line);
 
@@ -829,6 +991,7 @@ export function formatAriaSnapshot(nodes, {
       indentOffset: baseDepth,
       ancestor: nextAncestor,
       shouldCollapse,
+      collapsePolicy,
       maxLines,
       lines,
       setTruncated: () => { truncated = true; },
@@ -844,6 +1007,7 @@ export function formatAriaSnapshot(nodes, {
     indentOffset: baseDepth,
     ancestor: null,
     shouldCollapse,
+    collapsePolicy,
     maxLines,
     lines,
     setTruncated: () => { truncated = true; },
@@ -872,6 +1036,7 @@ export function mergeFrameAriaSnapshots(frames, {
   maxTextLength = 240,
   mode = "full",
   collapseRepeated,
+  refMap = null,
 } = {}) {
   const lines = [];
   let truncated = false;
@@ -892,6 +1057,8 @@ export function mergeFrameAriaSnapshots(frames, {
       mode,
       collapseRepeated,
       appendTruncatedMarker: false,
+      refMap,
+      frameId: frame.frameId ?? null,
     });
     if (!snapshot.text) continue;
     const frameLines = snapshot.text.split("\n");

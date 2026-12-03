@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
 import { BridgeBrowser, buildAxState, parseKeyCombo, normalizeUrl, sameUrl } from "../src/bridge-browser.js";
+import { BrowserScriptSession } from "../src/script-runner.js";
 import { assertReadOnly } from "../src/read-only.js";
 
 const AX_NODES = [
@@ -1045,4 +1046,309 @@ test("endTurn suppresses focus stealing by default, honors opt-in BROWSER_USE_AL
   await browser.ungroupTabs(["1"]);
   await browser.cleanupGroups({ ungroupFinished: true, keepTabIds: [1] });
   assert.deepEqual(extraCalls.map((c) => c.method), ["listTabGroups", "ungroupTabs", "cleanupGroups"]);
+});
+
+test("Wave 2 keyboard undo commands, locator.type key events, locator.selectText, and Shadow DOM iframe fallback", async () => {
+  const { browser, calls } = browserFixture();
+  await browser.attach(1);
+
+  // 1. ControlOrMeta+z / Meta+Shift+z / ControlOrMeta+a attach native CDP editing commands
+  const parsedAccel = parseKeyCombo("ControlOrMeta+z");
+  assert.equal(parsedAccel.modifiers, process.platform === "darwin" ? 4 : 2);
+  await browser.pressKey("ControlOrMeta+z", { tabId: 1 });
+  await browser.pressKey("Meta+Shift+z", { tabId: 1 });
+  await browser.pressKey("ControlOrMeta+a", { tabId: 1 });
+  const downEvents = calls
+    .filter((c) => c.kind === "cdp" && c.method === "Input.dispatchKeyEvent" && (c.params.type === "keyDown" || c.params.type === "rawKeyDown"));
+  assert.deepEqual(downEvents.map((e) => e.params.commands), [["undo"], ["redo"], ["selectAll"]]);
+
+  // 2. Shadow-DOM-nested iframe fallback when DOM.querySelector returns nodeId 0
+  const released = [];
+  let sawShadowFallback = false;
+  const rpcCalls = [];
+  const b2 = new BridgeBrowser({
+    request: async (method, params = {}) => {
+      rpcCalls.push({ method, params });
+      if (method === "getTabs") return [{ id: 1, url: "https://example.com", title: "Ex" }];
+      if (method === "attach") return null;
+      if (method === "executeCdp") {
+        const m = params.method;
+        if (m === "DOM.getDocument") return { root: { nodeId: 1, documentURL: "https://example.com" } };
+        if (m === "DOM.querySelector") return { nodeId: 0 };
+        if (m === "Runtime.evaluate") {
+          const expr = String(params.commandParams?.expression || "");
+          if (params.commandParams?.returnByValue === false) {
+            sawShadowFallback = true;
+            return { result: { objectId: "obj-iframe-1" } };
+          }
+          if (expr.includes("selector") || expr.includes("__buRt")) {
+            return { result: { value: { count: 1, x: 40, y: 50, __cursorMove: true, selected: "typo" } } };
+          }
+          return { result: { value: true } };
+        }
+        if (m === "DOM.requestNode") return { nodeId: 77 };
+        if (m === "Runtime.releaseObject") { released.push(params.commandParams?.objectId); return {}; }
+        if (m === "DOM.describeNode") {
+          return { node: { contentDocument: { nodeId: 78, documentURL: "https://example.com/inner" }, frameId: "f-shadow", attributes: [] } };
+        }
+        return {};
+      }
+      return {};
+    },
+    close: async () => {},
+    sessionId: "s-w2",
+    turnId: "t-w2",
+  });
+
+  await b2.locatorClick("css=#go", { tabId: 1, frame: 'iframe[title="Vault"]' });
+  assert.equal(sawShadowFallback, true);
+  assert.deepEqual(released, ["obj-iframe-1"]);
+
+  // 3. BrowserScriptSession locator.type dispatches keyDown/keyUp by default & locator.selectText works
+  b2.ownedTabs.add(1);
+  b2.activeTabId = 1;
+  rpcCalls.length = 0;
+  const session = new BrowserScriptSession();
+  await session.run(b2, `
+    await page.locator("#ed").selectText("typo");
+    await page.locator("#ed").type("ok");
+  `, { tabId: 1 });
+  const selectCall = rpcCalls.find((c) => c.method === "executeCdp" && c.params.method === "Runtime.evaluate" && String(c.params.commandParams?.expression || "").includes('"mutation":"selectText"'));
+  assert.ok(selectCall, "expected selectText mutation call");
+  const typedKeys = rpcCalls
+    .filter((c) => c.method === "executeCdp" && c.params.method === "Input.dispatchKeyEvent")
+    .map((c) => `${c.params.commandParams.type}:${c.params.commandParams.key}`);
+  assert.deepEqual(typedKeys, ["keyDown:o", "keyUp:o", "keyDown:k", "keyUp:k"]);
+});
+
+test("Wave 3 OOPIF auto-attach in ariaSnapshot, viewport boundingBox, click hold delay, and trusted Input.insertText fill", async () => {
+  const cdpLog = [];
+  let frameAttached = false;
+  const browser = new BridgeBrowser({
+    request: async (method, params = {}) => {
+      if (method === "getTabs") return [{ id: 1, url: "https://a.example/vault", title: "Vault", active: true }];
+      if (method === "attach") return null;
+      if (method === "executeCdp") {
+        const m = params.method;
+        const sid = params.target?.sessionId ?? null;
+        const cp = params.commandParams ?? {};
+        cdpLog.push({ method: m, sid, cp });
+        if (m === "Target.setAutoAttach") {
+          frameAttached = true;
+          browser.handleCdpEvent({
+            source: { tabId: 1 },
+            method: "Target.attachedToTarget",
+            params: { sessionId: "oopif-1", targetInfo: { type: "iframe", targetId: "child-1" } },
+          });
+          return {};
+        }
+        if (m === "DOM.getDocument") return { root: { nodeId: 1, documentURL: "https://a.example/vault" } };
+        if (m === "DOM.querySelector") return { nodeId: 9 };
+        if (m === "DOM.describeNode") return { node: { frameId: "child-1", attributes: [] } };
+        if (m === "Page.getFrameTree") {
+          return {
+            frameTree: {
+              frame: { id: "main-1", url: "https://a.example/vault" },
+              childFrames: [{ frame: { id: "child-1", url: "https://b.example/pay" } }],
+            },
+          };
+        }
+        if (m === "Accessibility.getFullAXTree") {
+          return sid === "oopif-1"
+            ? { nodes: [{ nodeId: "c1", role: { value: "button" }, name: { value: "Hold" }, backendDOMNodeId: 10 }] }
+            : { nodes: [{ nodeId: "m1", role: { value: "RootWebArea" }, name: { value: "Vault" }, backendDOMNodeId: 1, childIds: [] }] };
+        }
+        if (m === "Runtime.evaluate") {
+          const expr = String(cp.expression || "");
+          if (expr.includes("frameOffsetExpression") || expr.includes("offsetX += rect.left")) {
+            return { result: { value: { ok: true, x: 100, y: 200, scrollX: 0, scrollY: 0 } } };
+          }
+          if (expr.includes('"mutation":"box"')) {
+            return { result: { value: { count: 1, box: { x: 20, y: 30, width: 80, height: 32 } } } };
+          }
+          if (expr.includes('"mutation":"point"')) {
+            return { result: { value: { count: 1, x: 60, y: 46 } } };
+          }
+          if (expr.includes('"mutation":"fill"')) {
+            return { result: { value: { count: 1, filled: true, needsTrustedInsert: true, hadValue: true } } };
+          }
+          return { result: { value: true } };
+        }
+        return {};
+      }
+      return {};
+    },
+    close: async () => {},
+    sessionId: "s-w3",
+    turnId: "t-w3",
+  });
+
+  // 1. ariaSnapshot auto-attaches to child frames so cross-origin AX controls are visible
+  const snap = await browser.ariaSnapshot({ tabId: 1 });
+  assert.equal(frameAttached, true);
+  assert.ok(snap.text.includes("Hold"), `expected child frame AX node in snapshot, got:\n${snap.text}`);
+
+  // 2. locatorBoundingBox adds cross-origin frame viewport offset
+  const box = await browser.locatorBoundingBox('role=button[name="Hold"]', { tabId: 1, frame: "iframe" });
+  assert.deepEqual(box, { x: 120, y: 230, width: 80, height: 32 });
+
+  // 3. locatorClick with delay holds mousePressed >= 50ms before mouseReleased at viewport coords
+  cdpLog.length = 0;
+  const started = Date.now();
+  await browser.locatorClick('role=button[name="Hold"]', { tabId: 1, frame: "iframe", delay: 60 });
+  const elapsed = Date.now() - started;
+  assert.ok(elapsed >= 50, `expected hold delay >= 50ms, got ${elapsed}ms`);
+  const mouseEvs = cdpLog.filter((c) => c.method === "Input.dispatchMouseEvent").map((c) => c.cp);
+  assert.deepEqual(mouseEvs.map((e) => e.type), ["mouseMoved", "mousePressed", "mouseReleased"]);
+  assert.equal(mouseEvs[1].x, 160);
+  assert.equal(mouseEvs[1].y, 246);
+
+  // 4. locatorFill dispatches trusted Input.insertText (and Backspace when clearing empty string)
+  cdpLog.length = 0;
+  await browser.locatorFill("css=#code", "998877", { tabId: 1, frame: "iframe" });
+  const inserted = cdpLog.find((c) => c.method === "Input.insertText");
+  assert.equal(inserted?.cp?.text, "998877");
+
+  cdpLog.length = 0;
+  await browser.locatorFill("css=#code", "", { tabId: 1 });
+  const bs = cdpLog.find((c) => c.method === "Input.dispatchKeyEvent" && c.cp?.key === "Backspace");
+  assert.ok(bs, "expected Backspace when clearing field with hadValue: true");
+});
+
+test("Wave 4 click(index) blocks hidden/offscreen decoys without mouse fallback and locatorClick checks visibility before point", async () => {
+  const events = [];
+  const visBrowser = new BridgeBrowser({
+    request: async (method, params = {}) => {
+      if (method === "getTabs") return [{ id: 1, url: "https://example.com", title: "T", active: true }];
+      if (method === "attach") return null;
+      if (method === "executeCdp") {
+        const m = params.method;
+        const cp = params.commandParams ?? {};
+        events.push({ m, expr: cp.expression || cp.functionDeclaration || null });
+        if (m === "Accessibility.getFullAXTree") {
+          return {
+            nodes: [
+              { nodeId: "1", role: { value: "RootWebArea" }, name: { value: "T" }, backendDOMNodeId: 1, childIds: ["2", "3"] },
+              { nodeId: "2", parentId: "1", role: { value: "button" }, name: { value: "Ghost" }, backendDOMNodeId: 20 },
+              { nodeId: "3", parentId: "1", role: { value: "button" }, name: { value: "Offscreen" }, backendDOMNodeId: 30 },
+            ],
+          };
+        }
+        if (m === "DOM.resolveNode") return { object: { objectId: `obj-${cp.backendNodeId}` } };
+        if (m === "Runtime.callFunctionOn") {
+          if (cp.objectId === "obj-20") return { result: { value: { hitsTarget: false, hitTag: "hidden", reason: "hidden" } } };
+          return { result: { value: { offscreen: true, hitsTarget: false, hitTag: "offscreen", reason: "offscreen" } } };
+        }
+        if (m === "Runtime.evaluate") {
+          const expr = String(cp.expression || "");
+          if (expr === "document.visibilityState") return { result: { value: "visible" } };
+          if (expr.includes('"mutation":"point"')) return { result: { value: { count: 1, x: 50, y: 60 } } };
+          return { result: { value: true } };
+        }
+        return {};
+      }
+      return {};
+    },
+    close: async () => {},
+    sessionId: "s-w4",
+    turnId: "t-w4",
+    info: { apiSupportOverrides: { "Bridge.visibilityGuard": true } },
+  });
+
+  await visBrowser.getState({ screenshot: false });
+  await assert.rejects(() => visBrowser.click("1"), /hidden or not hittable/);
+  await assert.rejects(() => visBrowser.click("2"), /offscreen or not hittable/);
+  assert.equal(events.some((e) => e.m === "Input.dispatchMouseEvent" || e.m === "DOM.getBoxModel"), false);
+
+  visBrowser.tabStates.get(1).visibilityConfirmed = false;
+  events.length = 0;
+  await visBrowser.locatorClick("button >> first", { tabId: 1 });
+  const visIdx = events.findIndex((e) => e.expr === "document.visibilityState");
+  const ptIdx = events.findIndex((e) => typeof e.expr === "string" && e.expr.includes('"mutation":"point"'));
+  const pressIdx = events.findIndex((e) => e.m === "Input.dispatchMouseEvent");
+  assert.ok(visIdx !== -1 && visIdx < ptIdx, "expected visibility guard before locator point resolution");
+  const evalsBetween = events.slice(ptIdx + 1, pressIdx).filter((e) => e.m === "Runtime.evaluate");
+  assert.equal(evalsBetween.length, 0, "expected zero Runtime.evaluate calls between point and mousePressed");
+});
+
+test("Wave 5 duplicate AX decoy suppression (compact vs full), locator.scrollTo/By, and DirectCDP single-step newTab(url)", async () => {
+  const rpcLog = [];
+  const dupNodes = [
+    { nodeId: "1", role: { value: "RootWebArea" }, name: { value: "Checkout" }, backendDOMNodeId: 1, childIds: ["2", "3", "4", "5", "6", "7"] },
+    { nodeId: "2", parentId: "1", role: { value: "button" }, name: { value: "Confirm Purchase" }, backendDOMNodeId: 20, childIds: ["2t"] },
+    { nodeId: "2t", parentId: "2", role: { value: "StaticText" }, name: { value: "Confirm Purchase" } },
+    { nodeId: "3", parentId: "1", role: { value: "button" }, name: { value: "Confirm Purchase" }, backendDOMNodeId: 30, childIds: ["3t"] },
+    { nodeId: "3t", parentId: "3", role: { value: "StaticText" }, name: { value: "Confirm Purchase" } },
+    { nodeId: "4", parentId: "1", role: { value: "button" }, name: { value: "Confirm Purchase" }, backendDOMNodeId: 40, childIds: ["4t"] },
+    { nodeId: "4t", parentId: "4", role: { value: "StaticText" }, name: { value: "Confirm Purchase" } },
+    { nodeId: "5", parentId: "1", role: { value: "button" }, name: { value: "Confirm Purchase" }, backendDOMNodeId: 50, childIds: ["5t"] },
+    { nodeId: "5t", parentId: "5", role: { value: "StaticText" }, name: { value: "Confirm Purchase" } },
+    // 2 legitimate visible buttons with same name MUST BOTH remain
+    { nodeId: "6", parentId: "1", role: { value: "button" }, name: { value: "Edit" }, backendDOMNodeId: 60 },
+    { nodeId: "7", parentId: "1", role: { value: "button" }, name: { value: "Edit" }, backendDOMNodeId: 70 },
+  ];
+
+  const b = new BridgeBrowser({
+    request: async (method, params = {}) => {
+      rpcLog.push({ method, params });
+      if (method === "getTabs") return [{ id: 1, url: "https://shop.example", title: "Checkout", active: true }];
+      if (method === "createTab") return { id: 9, url: params.url || "about:blank", title: "Vendor", active: false };
+      if (method === "attach") return null;
+      if (method === "executeCdp") {
+        const m = params.method;
+        const cp = params.commandParams ?? {};
+        if (m === "Accessibility.getFullAXTree") return { nodes: dupNodes };
+        if (m === "Page.getFrameTree") return { frameTree: { frame: { id: "m", url: "https://shop.example" }, childFrames: [] } };
+        if (m === "DOM.resolveNode") return { object: { objectId: `obj-${cp.backendNodeId}` } };
+        if (m === "Runtime.callFunctionOn") {
+          const ok = cp.objectId === "obj-40" || cp.objectId === "obj-60" || cp.objectId === "obj-70";
+          return { result: { value: ok ? { hitsTarget: true, point: { x: 100, y: 20 } } : { hitsTarget: false, hitTag: "hidden" } } };
+        }
+        if (m === "Runtime.evaluate") {
+          const expr = String(cp.expression || "");
+          if (expr === "document.readyState") return { result: { value: "complete" } };
+          if (expr.includes('"mutation":"scrollTo"') || expr.includes('"mutation":"scrollBy"')) {
+            return { result: { value: { count: 1, scrollTop: 900, scrollLeft: 0, scrollHeight: 1800, clientHeight: 300, maxScrollTop: 1500, ratio: 0.6 } } };
+          }
+          return { result: { value: { installed: true, v: 7 } } };
+        }
+        return {};
+      }
+      return {};
+    },
+    close: async () => {},
+    sessionId: "s-w5",
+    turnId: "t-w5",
+    info: { type: "cdp-direct" },
+  });
+
+  // 1. Compact ariaSnapshot keeps ONLY the 1 real Confirm Purchase button + BOTH real Edit buttons
+  const cmpAria = await b.ariaSnapshot({ tabId: 1, mode: "compact" });
+  const confirmCount = (cmpAria.text.match(/button "Confirm Purchase"/g) || []).length;
+  const editCount = (cmpAria.text.match(/button "Edit"/g) || []).length;
+  assert.equal(confirmCount, 1, `expected exactly 1 hittable Confirm Purchase in compact mode, got:\n${cmpAria.text}`);
+  assert.equal(editCount, 2, `expected both real Edit buttons preserved, got:\n${cmpAria.text}`);
+  assert.equal((cmpAria.text.match(/- text: Confirm Purchase/g) || []).length, 0, "must not leak stray text from suppressed decoy");
+
+  // 2. Full getState preserves all 4 but labels the 3 decoys [unhittable]
+  const fullState = await b.getState(1, { mode: "full", full: true });
+  assert.equal((fullState.axText.match(/\[unhittable\]/g) || []).length, 3);
+
+  // 3. BrowserScriptSession locator.scrollTo & locator.scrollBy
+  const session = new BrowserScriptSession();
+  const sRes = await session.run(b, `
+    const a = await page.locator("#list").scrollTo({ top: 900 });
+    const b2 = await page.locator("#list").scrollBy(0, 300);
+    return { a, b2 };
+  `, { tabId: 1 });
+  assert.equal(sRes.value.a.ratio, 0.6);
+  assert.equal(sRes.value.b2.scrollTop, 900);
+
+  // 4. DirectCDP newTab(url) navigates directly via createTab({ url }) with ZERO navigateTab RPCs
+  rpcLog.length = 0;
+  const created = await b.newTab("https://vendor.example/q1");
+  assert.equal(created.url, "https://vendor.example/q1");
+  const createCall = rpcLog.find((c) => c.method === "createTab");
+  assert.equal(createCall?.params?.url, "https://vendor.example/q1");
+  assert.equal(rpcLog.some((c) => c.method === "navigateTab"), false);
 });

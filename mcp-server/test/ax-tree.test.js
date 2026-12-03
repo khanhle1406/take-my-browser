@@ -271,8 +271,8 @@ test("buildAxState compact mode collapses >5 consecutive listitem/row siblings w
   assert.ok(!full.lines.some((l) => l.includes("omitted")));
   assert.equal(full.count, 1 + 1 + 8 + 1 + 6 + 6 + 1 + 5);
 
-  // Compact mode collapses runs > 5 (8 listitems -> 3 + placeholder + 1; 6 rows -> 3 + placeholder + 1; 5 options -> all 5)
-  const compact = buildAxState(nodes, { mode: "compact" });
+  // Compact mode with explicit collapseRepeated:true collapses >5 consecutive listitem/row siblings without indexing placeholder
+  const compact = buildAxState(nodes, { mode: "compact", collapseRepeated: true });
   assert.ok(compact.lines.includes("    ... (+4 similar listitem items omitted)"));
   assert.ok(compact.lines.includes("    ... (+2 similar row items omitted)"));
   assert.ok(!compact.lines.some((l) => l.includes("option items omitted")));
@@ -288,6 +288,11 @@ test("buildAxState compact mode collapses >5 consecutive listitem/row siblings w
   for (let i = 0; i < compact.count; i++) {
     assert.ok(compact.index.has(String(i)), `missing index ${i}`);
   }
+
+  // Adaptive default in compact mode keeps <=20 item runs uncollapsed on normal pages
+  const adaptiveCompact = buildAxState(nodes, { mode: "compact" });
+  assert.equal(adaptiveCompact.count, full.count);
+  assert.ok(!adaptiveCompact.lines.some((l) => l.includes("omitted")));
 
   // Explicit collapseRepeated: false disables collapsing even in compact mode
   const uncollapsed = buildAxState(nodes, { mode: "compact", collapseRepeated: false });
@@ -321,7 +326,7 @@ test("formatAriaSnapshot and mergeFrameAriaSnapshots support compact and interac
     '- button "Next"',
   ]);
 
-  const compact = formatAriaSnapshot(nodes, { mode: "compact" });
+  const compact = formatAriaSnapshot(nodes, { mode: "compact", collapseRepeated: true });
   assert.deepEqual(compact.text.split("\n"), [
     '- heading "Title" [level=2]',
     "- text: Boilerplate intro",
@@ -366,7 +371,7 @@ test("formatAriaSnapshot and mergeFrameAriaSnapshots support compact and interac
 
   const mergedAxCompact = mergeFrameAxStates([
     { frameId: null, sessionId: null, nodes: nodes.map((n, idx) => ({ ...n, backendDOMNodeId: idx + 10 })) },
-  ], { mode: "compact" });
+  ], { mode: "compact", collapseRepeated: true });
   assert.ok(mergedAxCompact.lines.some((l) => l.includes("... (+3 similar listitem items omitted)")));
 });
 

@@ -8,7 +8,8 @@ import { discoverEngine } from "../src/engine-discovery.js";
 import { defaultBridgeFile, isSocketAlive, readBackend } from "../src/backend-discovery.js";
 import { buildConfig, codexToml, normalizeClient } from "../src/config.js";
 import { EXTENSION_ID, EXTENSION_VERSION, HOST_NAME, installedExtensionDir, nativeHostLauncher } from "../src/extension.js";
-import { configureClient, installExtension, installNativeHost, installRules, installSkill, nativeMessagingDirs, resolveRuntimePaths } from "../src/install.js";
+import { detectInstalledBrowsers } from "../src/drivers/driver-interface.js";
+import { configureClient, firefoxNativeMessagingDirs, installExtension, installNativeHost, installRules, installSkill, nativeMessagingDirs, resolveRuntimePaths } from "../src/install.js";
 
 export { buildConfig };
 
@@ -69,13 +70,14 @@ function parseArgs(argv) {
   };
   for (let i = 1; i < argv.length; i++) {
     const arg = argv[i];
-    if (["--client", "--engine", "--bridge", "--workspace", "--extension-id", "--profile"].includes(arg)) {
+    if (["--client", "--engine", "--bridge", "--workspace", "--extension-id", "--profile", "--browser"].includes(arg)) {
       const value = argv[++i];
       if (!value || value.startsWith("--")) throw new Error(`${arg} requires a value`);
       if (arg === "--client") options.client = value;
       else if (arg === "--engine") options.enginePath = value;
       else if (arg === "--bridge") options.bridgeFile = value;
       else if (arg === "--extension-id") options.extensionId = value;
+      else if (arg === "--browser") options.browser = value;
       else if (arg === "--profile") {
         if (!["auto", "compact", "standard", "full"].includes(value)) {
           throw new Error(`Invalid profile ${JSON.stringify(value)}. Choose auto, compact, standard, or full.`);
@@ -99,7 +101,7 @@ export async function main(argv = process.argv.slice(2)) {
   if (options.help || ["help", "--help", "-h"].includes(options.command)) {
     process.stdout.write([
       "Usage:",
-      "  browser-use install [--client NAME] [--profile auto|compact|standard|full] [--write] [--skill] [--rules] [--no-rules] [--bridge FILE] [--extension-id ID] [--json]",
+      "  browser-use install [--client NAME] [--browser NAME] [--profile auto|compact|standard|full] [--write] [--skill] [--rules] [--no-rules] [--bridge FILE] [--extension-id ID] [--json]",
       "  browser-use doctor [--bridge FILE] [--engine PATH] [--json]",
       "  browser-use config --client NAME [--profile auto|compact|standard|full] [--bridge FILE]",
       "  browser-use setup --workspace DIR [--bridge FILE] [--json]",
@@ -120,6 +122,7 @@ export async function main(argv = process.argv.slice(2)) {
     const extension = await installExtension();
     const nativeHost = await installNativeHost({
       extensionId: options.extensionId ?? EXTENSION_ID,
+      browser: options.browser,
       bridgeFile,
       nativeHostPath: runtime.nativeHostEntry,
     });
@@ -203,7 +206,7 @@ export async function main(argv = process.argv.slice(2)) {
     } catch {
       checks.launcher = { exists: false, path: nativeHostLauncher() };
     }
-    for (const dir of nativeMessagingDirs()) {
+    for (const dir of [...nativeMessagingDirs(), ...firefoxNativeMessagingDirs()]) {
       const file = path.join(dir, `${HOST_NAME}.json`);
       try {
         await access(file);
@@ -212,6 +215,7 @@ export async function main(argv = process.argv.slice(2)) {
         // Skip absent browser dirs.
       }
     }
+    checks.browsers = detectInstalledBrowsers();
     try {
       const engine = options.enginePath ? await discoverEngine({ enginePath: options.enginePath }) : undefined;
       const socketPath = await readBackend(bridgeFile);

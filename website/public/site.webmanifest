@@ -1,7 +1,7 @@
 {
-  "name": "codex-browser-use",
-  "short_name": "browser-use",
-  "description": "Fast local Chrome MCP bridge for AI coding agents including Claude Code, Codex, Cursor, Windsurf, and Antigravity.",
+  "name": "take-my-browser",
+  "short_name": "take-my-browser",
+  "description": "Fast local browser MCP bridge for any AI agent including Claude Code, Codex, Cursor, Windsurf, and Antigravity.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#090e1a",

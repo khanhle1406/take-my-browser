@@ -91,6 +91,9 @@ const SCOPE_CREATORS = new Set([
 /** @param {any} init @returns {boolean} */
 function isPlainContainerInit(init) {
   if (!init || typeof init !== "object") return false;
+  if (init.type === "LogicalExpression" && (init.operator === "||" || init.operator === "??")) {
+    return isPlainContainerInit(init.right);
+  }
   if (init.type === "ObjectExpression" || init.type === "ArrayExpression") return true;
   if (
     init.type === "CallExpression" &&
@@ -143,6 +146,10 @@ function plainPathOf(node) {
 /** @param {string} prefix @param {any} expr @param {Set<string>} safeNestedPaths */
 function recordPlainSubpaths(prefix, expr, safeNestedPaths) {
   if (!expr || typeof expr !== "object") return;
+  if (expr.type === "LogicalExpression" && (expr.operator === "||" || expr.operator === "??")) {
+    recordPlainSubpaths(prefix, expr.right, safeNestedPaths);
+    return;
+  }
   if (expr.type === "ObjectExpression") {
     safeNestedPaths.add(prefix);
     for (const prop of expr.properties ?? []) {

@@ -1,12 +1,16 @@
 import { randomUUID } from "node:crypto";
 import path from "node:path";
-import { BridgeClient } from "./bridge-client.js";
+import { types } from "node:util";
+import { connectDriver } from "./drivers/driver-factory.js";
 import { assertReadOnly } from "./read-only.js";
+import { getDeniedCdpMessage } from "./cdp-policy.js";
 import { buildAxDiff, buildAxState, buildDialogAxState, formatAriaSnapshot, mergeFrameAriaSnapshots, mergeFrameAxStates } from "./ax-tree.js";
 import { extractContentExpression } from "./content-extractor.js";
+import { somOverlayInstallExpression, somOverlayRemoveExpression, sourceInspectAtPointExpression, sourceInspectFunctionDeclaration } from "./source-inspector.js";
 import {
   LOCATOR_RUNTIME_VERSION,
   domSnapshotExpression,
+  frameOffsetExpression,
   hitTestFunctionDeclaration,
   inspectElementAtPointExpression,
   locatorExpression,
@@ -58,7 +62,116 @@ const SPECIAL_KEYS = new Map([
   ["pageup", { key: "PageUp", code: "PageUp", windowsVirtualKeyCode: 33 }],
   ["pagedown", { key: "PageDown", code: "PageDown", windowsVirtualKeyCode: 34 }],
   ["insert", { key: "Insert", code: "Insert", windowsVirtualKeyCode: 45 }],
+  ["shift", { key: "Shift", code: "ShiftLeft", windowsVirtualKeyCode: 16 }],
+  ["control", { key: "Control", code: "ControlLeft", windowsVirtualKeyCode: 17 }],
+  ["ctrl", { key: "Control", code: "ControlLeft", windowsVirtualKeyCode: 17 }],
+  ["alt", { key: "Alt", code: "AltLeft", windowsVirtualKeyCode: 18 }],
+  ["option", { key: "Alt", code: "AltLeft", windowsVirtualKeyCode: 18 }],
+  ["meta", { key: "Meta", code: "MetaLeft", windowsVirtualKeyCode: 91 }],
+  ["cmd", { key: "Meta", code: "MetaLeft", windowsVirtualKeyCode: 91 }],
+  ["command", { key: "Meta", code: "MetaLeft", windowsVirtualKeyCode: 91 }],
+  ["super", { key: "Meta", code: "MetaLeft", windowsVirtualKeyCode: 91 }],
 ]);
+
+const SHIFTED_ASCII_KEYS = new Map([
+  ["!", { code: "Digit1", vk: 49, modifiers: 8 }],
+  ["@", { code: "Digit2", vk: 50, modifiers: 8 }],
+  ["#", { code: "Digit3", vk: 51, modifiers: 8 }],
+  ["$", { code: "Digit4", vk: 52, modifiers: 8 }],
+  ["%", { code: "Digit5", vk: 53, modifiers: 8 }],
+  ["^", { code: "Digit6", vk: 54, modifiers: 8 }],
+  ["&", { code: "Digit7", vk: 55, modifiers: 8 }],
+  ["*", { code: "Digit8", vk: 56, modifiers: 8 }],
+  ["(", { code: "Digit9", vk: 57, modifiers: 8 }],
+  [")", { code: "Digit0", vk: 48, modifiers: 8 }],
+  ["_", { code: "Minus", vk: 189, modifiers: 8 }],
+  ["+", { code: "Equal", vk: 187, modifiers: 8 }],
+  ["{", { code: "BracketLeft", vk: 219, modifiers: 8 }],
+  ["}", { code: "BracketRight", vk: 221, modifiers: 8 }],
+  ["|", { code: "Backslash", vk: 220, modifiers: 8 }],
+  [":", { code: "Semicolon", vk: 186, modifiers: 8 }],
+  ['"', { code: "Quote", vk: 222, modifiers: 8 }],
+  ["<", { code: "Comma", vk: 188, modifiers: 8 }],
+  [">", { code: "Period", vk: 190, modifiers: 8 }],
+  ["?", { code: "Slash", vk: 191, modifiers: 8 }],
+  ["~", { code: "Backquote", vk: 192, modifiers: 8 }],
+]);
+
+const UNSHIFTED_ASCII_KEYS = new Map([
+  [".", { code: "Period", vk: 190, modifiers: 0 }],
+  [",", { code: "Comma", vk: 188, modifiers: 0 }],
+  ["-", { code: "Minus", vk: 189, modifiers: 0 }],
+  ["=", { code: "Equal", vk: 187, modifiers: 0 }],
+  ["/", { code: "Slash", vk: 191, modifiers: 0 }],
+  [";", { code: "Semicolon", vk: 186, modifiers: 0 }],
+  ["'", { code: "Quote", vk: 222, modifiers: 0 }],
+  ["[", { code: "BracketLeft", vk: 219, modifiers: 0 }],
+  ["]", { code: "BracketRight", vk: 221, modifiers: 0 }],
+  ["\\", { code: "Backslash", vk: 220, modifiers: 0 }],
+  ["`", { code: "Backquote", vk: 192, modifiers: 0 }],
+]);
+
+/**
+ * Map a printable ASCII character (0x20..0x7e) to US keyboard layout `{ code, vk, modifiers }`.
+ * Avoids `charCodeAt(0)` collisions (e.g. `.` === 46 colliding with `VK_DELETE`).
+ * @param {string} ch
+ * @returns {{ code: string, vk: number, modifiers: number }}
+ */
+export function asciiKeyDescriptor(ch) {
+  if (/^[a-z]$/u.test(ch)) {
+    const upper = ch.toUpperCase();
+    return { code: `Key${upper}`, vk: upper.charCodeAt(0), modifiers: 0 };
+  }
+  if (/^[A-Z]$/u.test(ch)) {
+    return { code: `Key${ch}`, vk: ch.charCodeAt(0), modifiers: 8 };
+  }
+  if (/^[0-9]$/u.test(ch)) {
+    return { code: `Digit${ch}`, vk: ch.charCodeAt(0), modifiers: 0 };
+  }
+  if (ch === " ") {
+    return { code: "Space", vk: 32, modifiers: 0 };
+  }
+  const shifted = SHIFTED_ASCII_KEYS.get(ch);
+  if (shifted) return shifted;
+  const unshifted = UNSHIFTED_ASCII_KEYS.get(ch);
+  if (unshifted) return unshifted;
+  return { code: "", vk: ch.charCodeAt(0), modifiers: 0 };
+}
+
+/**
+ * Build CDP `keyDown` + `keyUp` commands for one printable ASCII character.
+ * @param {string} ch
+ * @returns {Array<{method:string, params:object}>}
+ */
+function asciiKeyEventCommands(ch) {
+  const { code, vk, modifiers } = asciiKeyDescriptor(ch);
+  return [
+    {
+      method: "Input.dispatchKeyEvent",
+      params: {
+        type: "keyDown",
+        key: ch,
+        ...(code ? { code } : {}),
+        ...(modifiers ? { modifiers } : {}),
+        text: ch,
+        unmodifiedText: ch,
+        windowsVirtualKeyCode: vk,
+        nativeVirtualKeyCode: vk,
+      },
+    },
+    {
+      method: "Input.dispatchKeyEvent",
+      params: {
+        type: "keyUp",
+        key: ch,
+        ...(code ? { code } : {}),
+        ...(modifiers ? { modifiers } : {}),
+        windowsVirtualKeyCode: vk,
+        nativeVirtualKeyCode: vk,
+      },
+    },
+  ];
+}
 
 /**
  * Parse a key or chord such as "Return", "Tab" or "super+a".
@@ -117,6 +230,26 @@ function parseModifiers(modifiers) {
     mask |= bit;
   }
   return mask;
+}
+
+/**
+ * Map primary modifier shortcuts to Chromium CDP editing commands so headless macOS/Linux
+ * dispatches native historyUndo/redo/selectAll events alongside trusted keyboard events.
+ * @param {{key:string, modifiers:number}} key
+ * @returns {string[]|null}
+ */
+function editingCommandsForKey(key) {
+  const hasPrimary = (key.modifiers & 2) !== 0 || (key.modifiers & 4) !== 0;
+  if (!hasPrimary || (key.modifiers & 1) !== 0) return null;
+  const k = String(key.key || "").toLowerCase();
+  const shift = (key.modifiers & 8) !== 0;
+  if (k === "z" && !shift) return ["undo"];
+  if ((k === "z" && shift) || (k === "y" && !shift)) return ["redo"];
+  if (k === "a" && !shift) return ["selectAll"];
+  if (k === "c" && !shift) return ["copy"];
+  if (k === "x" && !shift) return ["cut"];
+  if (k === "v" && !shift) return ["paste"];
+  return null;
 }
 
 /** @param {string} button @returns {number} */
@@ -233,6 +366,13 @@ export class BridgeBrowser {
     this.supportsPassiveRead = Boolean(info?.apiSupportOverrides?.["BrowserUser.getTabContext"]);
     this.supportsCdpBatch = Boolean(info?.apiSupportOverrides?.["Bridge.executeCdpBatch"]);
     this.supportsAttachFocusAndPage = Boolean(info?.apiSupportOverrides?.["Bridge.attachFocusAndPage"]);
+    this.allowStorageCdp = Boolean(info?.allowStorageCdp ?? process.env.BROWSER_USE_ALLOW_STORAGE_CDP === "1");
+    this.supportsIsolatedWorld = Boolean(info?.apiSupportOverrides?.["Bridge.isolatedWorld"] ?? info?.isolatedWorld);
+    /** @type {Set<number>} */
+    this.isolatedWorldDisabledTabs = new Set();
+    this.supportsVisibilityGuard = Boolean(
+      info?.apiSupportOverrides?.["Bridge.visibilityGuard"] ?? info?.visibilityGuard ?? this.supportsAttachFocusAndPage,
+    );
     /** @type {Map<number, Map<string,{backendDOMNodeId:number|null,role:string,name:string,frameId?:string|null,sessionId?:string|null,actions?:string[],dialogControl?:string}>>} */
     this.axCache = new Map();
     /** @type {Map<number, {documentKey:string, entries:Array<any>}>} */
@@ -249,12 +389,29 @@ export class BridgeBrowser {
   }
 
   /**
-   * @param {{bridgeFile:string, sessionId?:string, turnId?:string, requestTimeoutMs?:number}} options
+   * @param {{bridgeFile?:string, browser?:string, connectMode?:string, cdpUrl?:string, bidiUrl?:string, safariUrl?:string, sessionId?:string, turnId?:string, requestTimeoutMs?:number}} options
    * @returns {Promise<BridgeBrowser>}
    */
-  static async connect({ bridgeFile, sessionId = randomUUID(), turnId = randomUUID(), requestTimeoutMs }) {
-    const client = new BridgeClient({ bridgeFile, requestTimeoutMs });
-    await client.connect();
+  static async connect({
+    bridgeFile,
+    browser,
+    connectMode,
+    cdpUrl,
+    bidiUrl,
+    safariUrl,
+    sessionId = randomUUID(),
+    turnId = randomUUID(),
+    requestTimeoutMs,
+  }) {
+    const { client } = await connectDriver({
+      bridgeFile,
+      browser,
+      connectMode,
+      cdpUrl,
+      bidiUrl,
+      safariUrl,
+      requestTimeoutMs,
+    });
     const request = (method, params = {}) => client.request(method, params);
     const frameSessions = new Map();
     let browserRef = null;
@@ -285,7 +442,11 @@ export class BridgeBrowser {
     browserRef = new BridgeBrowser({
       request,
       close: () => client.close(),
-      isConnected: () => !client.closed && Boolean(client.socket && !client.socket.destroyed),
+      isConnected: () => !client.closed && (
+        client.socket ? !client.socket.destroyed
+          : client.ws ? client.ws.readyState === 1
+            : Boolean(client.sessionId ?? true)
+      ),
       sessionId,
       turnId,
       info: info ?? {},
@@ -369,6 +530,7 @@ export class BridgeBrowser {
       };
       this.#pushNotification(state, `JavaScript ${state.dialog.type} dialog opened: ${JSON.stringify(state.dialog.message)}`);
       this.#notifyWaiters(state);
+      this.#emitEvent({ kind: "dialog", tabId, dialog: { ...state.dialog } });
       return;
     }
     if (method === "Page.javascriptDialogClosed") {
@@ -452,6 +614,36 @@ export class BridgeBrowser {
       this.#emitEvent({ kind: "pageerror", tabId, entry, error: new Error(msg) });
       return;
     }
+    if (method === "Runtime.executionContextCreated") {
+      const ctx = event.context;
+      if (
+        ctx &&
+        Number.isSafeInteger(ctx.id) &&
+        ctx.name === "take_my_browser_isolated" &&
+        ctx.auxData?.isDefault === false
+      ) {
+        const fid = ctx.auxData?.frameId;
+        const isMain = !sessionId && (!fid || !state.mainFrameId || fid === state.mainFrameId);
+        if (isMain) {
+          state.isolatedWorlds.set("main:main", ctx.id);
+          if (this.enabledDomains.get(tabId)?.has("LocatorPreload")) {
+            this.locatorRuntimeInstalled.set(`${tabId}:main:root`, state.navRevision);
+          }
+        } else if (fid) {
+          state.isolatedWorlds.set(`${sessionId ?? "main"}:${fid}`, ctx.id);
+        }
+      }
+      return;
+    }
+    if (method === "Runtime.executionContextDestroyed") {
+      const destroyedId = event.executionContextId;
+      if (Number.isSafeInteger(destroyedId) && state.isolatedWorlds.size > 0) {
+        for (const [k, ctxId] of state.isolatedWorlds.entries()) {
+          if (ctxId === destroyedId) state.isolatedWorlds.delete(k);
+        }
+      }
+      return;
+    }
     if (method === "Network.requestWillBeSent" && typeof event.requestId === "string") {
       if (state.inFlightRequests.size < 256) state.inFlightRequests.add(event.requestId);
       const url = event.request?.url;
@@ -526,6 +718,12 @@ export class BridgeBrowser {
       return;
     }
 
+    if (method === "Input.dragIntercepted") {
+      state.lastInterceptedDrag = event.data ?? null;
+      this.#notifyWaiters(state);
+      return;
+    }
+
     if (sessionId !== undefined) return;
     switch (method) {
       case "Page.frameStartedLoading":
@@ -536,6 +734,8 @@ export class BridgeBrowser {
           state.ready = false;
           state.domContentLoaded = false;
           state.loaded = false;
+          if (this.info?.type !== "cdp-direct") state.visibilityConfirmed = false;
+          state.isolatedWorlds.clear();
           state.navRevision += 1;
           this.#clearLocatorRuntime(tabId);
           this.#notifyWaiters(state);
@@ -547,6 +747,8 @@ export class BridgeBrowser {
           state.loaderId = event.frame?.loaderId ?? state.loaderId;
           state.url = event.frame?.url ?? state.url;
           state.committed = true;
+          if (this.info?.type !== "cdp-direct") state.visibilityConfirmed = false;
+          state.isolatedWorlds.clear();
           if (event.type === "BackForwardCacheRestore") {
             state.loading = false;
             state.painted = true;
@@ -639,9 +841,16 @@ export class BridgeBrowser {
         downloads: [],
         downloadById: new Map(),
         downloadWatchCount: 0,
+        lastInterceptedDrag: null,
+        mouseDragIntercepting: false,
+        mouseDragActive: false,
+        mouseDragProbeDone: false,
         popups: [],
+        mouse: { x: 0, y: 0, button: "none", buttons: 0 },
         viewportOverride: null,
         inFlightRequests: new Set(),
+        visibilityConfirmed: false,
+        isolatedWorlds: new Map(),
         notifications: [],
         waiters: new Set(),
       };
@@ -685,6 +894,12 @@ export class BridgeBrowser {
     if (state.notifications.length > 20) state.notifications.shift();
   }
 
+  /** @param {number} tabId @returns {boolean} */
+  hasNotifications(tabId) {
+    const state = this.tabStates.get(tabId);
+    return Boolean(state && state.notifications.length > 0);
+  }
+
   /** @param {number} tabId @returns {string[]} */
   drainNotifications(tabId) {
     const state = this.tabStates.get(tabId);
@@ -720,6 +935,8 @@ export class BridgeBrowser {
 
   /** @param {number} tabId @param {string|null|undefined} sessionId @param {string} method @param {Record<string, unknown>} [params] */
   async #executeCdpWithRetry(tabId, sessionId, method, params = {}) {
+    const denied = getDeniedCdpMessage(method, { allowStorage: this.allowStorageCdp });
+    if (denied) throw new Error(denied);
     const target = sessionId ? { tabId, sessionId } : { tabId };
     try {
       return await this.#rpc("executeCdp", { target, method, commandParams: params });
@@ -772,8 +989,14 @@ export class BridgeBrowser {
         ...(cmd.fireAndForget ? { fireAndForget: true } : {}),
         ...(cmd.ignoreError ? { ignoreError: true } : {}),
       }));
-      const res = await this.#rpc("executeCdpBatch", { target, commands: rpcCommands });
-      return Array.isArray(res?.results) ? res.results : [];
+      try {
+        const res = await this.#rpc("executeCdpBatch", { target, commands: rpcCommands });
+        return Array.isArray(res?.results) ? res.results : [];
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : String(error);
+        if (!/Unknown Chrome bridge request/i.test(msg)) throw error;
+        this.supportsCdpBatch = false;
+      }
     }
     const results = [];
     let lastObjectId = null;
@@ -826,12 +1049,85 @@ export class BridgeBrowser {
     this.frameRouteCache.delete(tabId);
     this.viewportSizeCache.delete(tabId);
     this.devicePixelRatioCache.delete(tabId);
+    this.isolatedWorldDisabledTabs.delete(tabId);
+    const tabState = this.tabStates.get(tabId);
+    if (tabState) {
+      tabState.visibilityConfirmed = false;
+      tabState.isolatedWorlds?.clear?.();
+    }
     this.#clearLocatorRuntime(tabId);
     const frameMap = this.frameSessions.get(tabId);
     if (frameMap) {
       for (const sessionId of frameMap.values()) this.enabledChildAxSessions.delete(sessionId);
     }
     this.frameSessions.delete(tabId);
+  }
+
+  /**
+   * Ensure a controlled tab is not hidden (`visibilityState === "hidden"`) before dispatching
+   * `Input.*` or `Page.captureScreenshot`, applying focus emulation once per attach/navigation
+   * and caching confirmation so warm actions incur zero extra RTTs.
+   * @param {number} tabId
+   */
+  async #ensureVisibleForInputOrCapture(tabId) {
+    if (!this.supportsVisibilityGuard && !this.supportsAttachFocusAndPage) return;
+    const state = this.#tabState(tabId);
+    if (state.visibilityConfirmed) return;
+    let vis = await this.#evaluateRaw(tabId, "document.visibilityState").catch(() => null);
+    if (vis === "hidden") {
+      await this.#cdp(tabId, "Emulation.setFocusEmulationEnabled", { enabled: true }).catch(() => {});
+      const deadline = Date.now() + 100;
+      while (Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 15));
+        vis = await this.#evaluateRaw(tabId, "document.visibilityState").catch(() => null);
+        if (vis !== "hidden") break;
+      }
+      if (vis === "hidden") {
+        throw new Error(`Tab ${tabId} remained hidden under focus emulation (visibilityState=hidden); refusing input or screenshot to avoid hung queue or blank capture.`);
+      }
+    }
+    state.visibilityConfirmed = true;
+  }
+
+  /**
+   * Lazily create and cache an isolated execution world per frame so locator runtime helpers
+   * and isolated `evaluate(..., { world: "isolated" })` cannot pollute or be broken by page globals.
+   * Falls back cleanly to main world on mocks or frames that reject `Page.createIsolatedWorld`.
+   * @param {number} tabId
+   * @param {string|null} [frameId]
+   * @param {string|null} [sessionId]
+   * @returns {Promise<number|null>}
+   */
+  async #ensureIsolatedWorld(tabId, frameId = null, sessionId = null) {
+    if (!frameId && !sessionId && this.isolatedWorldDisabledTabs.has(tabId)) return null;
+    const state = this.#tabState(tabId);
+    const key = `${sessionId ?? "main"}:${frameId || "main"}`;
+    const cached = state.isolatedWorlds.get(key);
+    if (Number.isSafeInteger(cached)) return cached;
+    try {
+      let fid = frameId || (!sessionId ? state.mainFrameId : null);
+      if (!fid) {
+        const tree = await this.#cdpTarget(tabId, sessionId, "Page.getFrameTree").catch(() => null);
+        fid = tree?.frameTree?.frame?.id || state.mainFrameId || null;
+      }
+      if (!fid) {
+        if (!frameId && !sessionId) this.isolatedWorldDisabledTabs.add(tabId);
+        return null;
+      }
+      const res = await this.#cdpTarget(tabId, sessionId, "Page.createIsolatedWorld", {
+        frameId: fid,
+        worldName: frameId ? "take_my_browser_frame" : "take_my_browser_isolated",
+        grantUniveralAccess: true,
+      });
+      if (Number.isSafeInteger(res?.executionContextId)) {
+        state.isolatedWorlds.set(key, res.executionContextId);
+        return res.executionContextId;
+      }
+    } catch {
+      // Unsupported on test mocks or restricted frames.
+    }
+    if (!frameId && !sessionId) this.isolatedWorldDisabledTabs.add(tabId);
+    return null;
   }
 
   /** @param {number} tabId @param {string} domain @param {string} method @param {Record<string, unknown>} [params] @param {boolean} [bestEffort] */
@@ -962,7 +1258,12 @@ export class BridgeBrowser {
     }
     if (this.activeTabId !== null && !this.ownedTabs.has(this.activeTabId)) this.activeTabId = null;
     if (this.activeTabId === null && this.ownedTabs.size > 0) {
-      this.activeTabId = this.ownedTabs.values().next().value ?? null;
+      const blankTab = Array.from(this.tabs.values()).find((t) => this.ownedTabs.has(t.id) && t.url === "about:blank");
+      if (blankTab) {
+        this.activeTabId = blankTab.id;
+      } else if (this.ownedTabs.size === 1) {
+        this.activeTabId = this.ownedTabs.values().next().value ?? null;
+      }
     }
     for (const tab of Array.isArray(userTabs) ? userTabs : []) {
       if (!Number.isSafeInteger(tab?.id) || this.ownedTabs.has(tab.id)) continue;
@@ -1052,6 +1353,30 @@ export class BridgeBrowser {
           this.enabledDomains.set(tabId, domains);
         }
         domains.add("Page");
+      } else if (this.info?.type === "cdp-direct") {
+        let domains = this.enabledDomains.get(tabId);
+        if (!domains) {
+          domains = new Set();
+          this.enabledDomains.set(tabId, domains);
+        }
+        await Promise.all([
+          this.#cdp(tabId, "Emulation.setFocusEmulationEnabled", { enabled: true }).catch(() => {}),
+          this.#cdp(tabId, "Page.enable", {}).then(() => domains.add("Page")).catch(() => {}),
+          this.#cdp(tabId, "Page.setLifecycleEventsEnabled", { enabled: true }).then(() => domains.add("Lifecycle")).catch(() => {}),
+          this.#cdp(tabId, "Runtime.enable", {}).then(() => domains.add("Runtime")).catch(() => {}),
+          this.#cdp(tabId, "Accessibility.enable", {}).then(() => domains.add("Accessibility")).catch(() => {}),
+          this.#cdp(tabId, "DOM.enable", {}).then(() => domains.add("DOM")).catch(() => {}),
+          this.#cdp(tabId, "Target.setAutoAttach", {
+            autoAttach: true,
+            flatten: true,
+            waitForDebuggerOnStart: false,
+            filter: [{ type: "iframe", exclude: false }],
+          }).then(() => this.autoAttached.add(tabId)).catch(() => {}),
+          this.#cdp(tabId, "Page.addScriptToEvaluateOnNewDocument", {
+            source: locatorRuntimeInstallExpression(),
+            worldName: "take_my_browser_isolated",
+          }).then(() => domains.add("LocatorPreload")).catch(() => {}),
+        ]);
       } else {
         await this.#cdp(tabId, "Emulation.setFocusEmulationEnabled", { enabled: true }).catch(() => {});
       }
@@ -1067,6 +1392,13 @@ export class BridgeBrowser {
     const id = await this.#resolveTab(tabId);
     await this.attach(id);
     await this.#ensureDomain(id, "Runtime", "Runtime.enable", {}, true);
+  }
+
+  /** @param {unknown} [tabId] @returns {Promise<void>} */
+  async enablePage(tabId) {
+    const id = await this.#resolveTab(tabId);
+    await this.attach(id);
+    await this.#ensureDomain(id, "Page", "Page.enable", {}, true);
   }
 
   /** @param {unknown} [tabId] @param {{autoCreate?:boolean}} [options] @returns {Promise<number>} */
@@ -1128,20 +1460,61 @@ export class BridgeBrowser {
     };
   }
 
-  /** @param {string} [url] @returns {Promise<{tab_id:string,title:string,url:string,active:boolean}>} */
-  async newTab(url) {
+  /** @param {string} [url] @param {{activate?:boolean}} [options] @returns {Promise<{tab_id:string,title:string,url:string,active:boolean}>} */
+  async newTab(url, { activate = true } = {}) {
     this.#assertOpen();
+    const hasTarget = Boolean(url && normalizeUrl(url) !== "about:blank");
+    if (hasTarget && this.info?.type === "cdp-direct") {
+      const target = normalizeUrl(url);
+      const tab = await this.#rpc("createTab", { url: target });
+      if (!Number.isSafeInteger(tab?.id)) throw new Error("Browser bridge returned a tab without an ID");
+      this.ownedTabs.add(tab.id);
+      this.tabs.set(tab.id, tab);
+      const shouldActivate = activate || this.activeTabId === null;
+      if (shouldActivate) this.activeTabId = tab.id;
+      await this.attach(tab.id);
+      await this.#enableInspectionDomains(tab.id).catch((err) => {
+        if (!this.enabledDomains.get(tab.id)?.has("Page")) throw err;
+      });
+      this.lastAxSnapshots.delete(tab.id);
+      this.frameRouteCache.delete(tab.id);
+      const state = this.#tabState(tab.id);
+      if (!state.loaded) {
+        state.loading = true;
+        const ready = await this.#evaluateRaw(tab.id, "document.readyState").catch(() => null);
+        if (ready !== "complete") {
+          await this.#waitForLoad(tab.id, { waitUntil: "load", timeoutMs: DEFAULT_LOAD_TIMEOUT_MS });
+        }
+      }
+      state.url = target;
+      state.committed = true;
+      state.ready = true;
+      state.loading = false;
+      const current = { ...tab, url: target };
+      this.tabs.set(tab.id, current);
+      return { tab_id: String(tab.id), title: current.title || "Untitled", url: target, active: this.activeTabId === tab.id };
+    }
     const tab = await this.#rpc("createTab");
     if (!Number.isSafeInteger(tab?.id)) throw new Error("Browser bridge returned a tab without an ID");
     this.ownedTabs.add(tab.id);
     this.tabs.set(tab.id, tab);
-    this.activeTabId = tab.id;
+    const shouldActivate = activate || this.activeTabId === null;
+    if (shouldActivate) this.activeTabId = tab.id;
     await this.attach(tab.id);
-    if (url && normalizeUrl(url) !== "about:blank") await this.goto(url, tab.id);
+    if (hasTarget) {
+      const nav = await this.goto(url, tab.id);
+      const current = {
+        ...tab,
+        url: nav?.url || this.tabStates.get(tab.id)?.url || tab.url || "",
+      };
+      this.ownedTabs.add(tab.id);
+      this.tabs.set(tab.id, current);
+      return { tab_id: String(tab.id), title: current.title || "Untitled", url: current.url || "", active: this.activeTabId === tab.id };
+    }
     const current = (await this.#rpc("getTabs"))?.find((entry) => entry?.id === tab.id) ?? tab;
     this.ownedTabs.add(tab.id);
     this.tabs.set(tab.id, current);
-    return { tab_id: String(tab.id), title: current.title || "Untitled", url: current.url || "", active: true };
+    return { tab_id: String(tab.id), title: current.title || "Untitled", url: current.url || "", active: this.activeTabId === tab.id };
   }
 
   /** @param {unknown} tabId */
@@ -1292,6 +1665,7 @@ export class BridgeBrowser {
       maxWidth = 1280,
       clip,
       scale = "css",
+      labels = false,
     } = options ?? {};
 
     const id = await this.#resolveTab(tabId);
@@ -1300,6 +1674,7 @@ export class BridgeBrowser {
     if (state?.dialog) {
       throw new Error(`Screenshot unavailable while a JavaScript ${state.dialog.type} dialog is open.`);
     }
+    await this.#ensureVisibleForInputOrCapture(id);
 
     const fmt = format === "png" ? "png" : "jpeg";
     /** @type {Record<string, unknown>} */
@@ -1357,13 +1732,75 @@ export class BridgeBrowser {
       }
     }
 
-    const capture = await this.#cdp(id, "Page.captureScreenshot", params);
+    let overlayInstalled = false;
+    let capture;
+    try {
+      if (labels) {
+        const items = await this.#collectSomOverlayItems(id);
+        if (items.length > 0) {
+          await this.#evaluateRaw(id, somOverlayInstallExpression(items)).catch(() => {});
+          overlayInstalled = true;
+        }
+      }
+      capture = await this.#cdp(id, "Page.captureScreenshot", params);
+    } finally {
+      if (overlayInstalled) {
+        await this.#evaluateRaw(id, somOverlayRemoveExpression()).catch(() => {});
+      }
+    }
     if (!capture || typeof capture.data !== "string") throw new Error("Browser screenshot returned no image data");
     return {
       tab_id: String(id),
       mimeType: fmt === "png" ? "image/png" : "image/jpeg",
       data: capture.data,
     };
+  }
+
+  /** @param {number} tabId */
+  async #collectSomOverlayItems(tabId) {
+    const cached = this.axCache.get(tabId);
+    if (cached && cached.size > 0 && this.supportsCdpBatch) {
+      const targets = [];
+      for (const [index, node] of cached.entries()) {
+        if (!node || node.dialogControl || node.sessionId || !Number.isSafeInteger(node.backendDOMNodeId)) continue;
+        targets.push({ index, backendNodeId: node.backendDOMNodeId });
+        if (targets.length >= 45) break;
+      }
+      if (targets.length > 0) {
+        const boxes = await this.#cdpBatch(
+          tabId,
+          targets.map((t) => ({ method: "DOM.getBoxModel", params: { backendNodeId: t.backendNodeId }, ignoreError: true })),
+        ).catch(() => []);
+        const items = [];
+        for (let i = 0; i < boxes.length; i++) {
+          const content = boxes[i]?.model?.content;
+          if (!Array.isArray(content) || content.length < 8) continue;
+          const xs = [content[0], content[2], content[4], content[6]];
+          const ys = [content[1], content[3], content[5], content[7]];
+          const x = Math.min(...xs);
+          const y = Math.min(...ys);
+          const width = Math.max(...xs) - x;
+          const height = Math.max(...ys) - y;
+          if (width > 1 && height > 1) items.push({ index: targets[i].index, x, y, width, height });
+        }
+        if (items.length > 0) return items;
+      }
+    }
+    const scanned = await this.#evaluateRaw(
+      tabId,
+      `(() => {
+        const els = document.querySelectorAll('a[href],button,input,select,textarea,[role="button"],[role="link"],[role="textbox"],[tabindex]');
+        const out = [];
+        for (let i = 0; i < els.length && out.length < 45; i++) {
+          const r = els[i].getBoundingClientRect();
+          if (r.width > 1 && r.height > 1 && r.bottom >= 0 && r.top <= window.innerHeight && r.right >= 0 && r.left <= window.innerWidth) {
+            out.push({ index: out.length, x: r.left, y: r.top, width: r.width, height: r.height });
+          }
+        }
+        return out;
+      })()`,
+    ).catch(() => []);
+    return Array.isArray(scanned) ? scanned : [];
   }
 
   /**
@@ -1470,8 +1907,10 @@ export class BridgeBrowser {
       }));
     }
 
+    const dedupedMainNodes = await this.#annotateDuplicateInteractiveDecoys(id, mainNodes, { mode });
+    const filteredMainNodes = await this.#annotateUnnamedIconButtons(id, dedupedMainNodes);
     const frameTrees = [{
-      nodes: mainNodes,
+      nodes: filteredMainNodes,
       frameId: null,
       sessionId: null,
       depth: 0,
@@ -1512,11 +1951,13 @@ export class BridgeBrowser {
     const image = cap?.data ?? null;
     const screenshotMimeType = cap?.mimeType ?? null;
 
+    const hasCollapsed = diffResult.lines.some((l) => l.includes("items omitted)"));
     const lines = [
       `Title: ${title}`,
       `URL: ${url}`,
       "<ax_state>",
       ...diffResult.lines,
+      ...(hasCollapsed ? ['Tip: pass collapseRepeated:false or mode:"full" to expand omitted items'] : []),
       ...(merged.truncated && diffResult.mode === "full" ? ["...(truncated)"] : []),
       "</ax_state>",
     ];
@@ -1536,6 +1977,11 @@ export class BridgeBrowser {
 
   /** @param {number} tabId @param {Record<string, any>} frameTree @param {Array<any>} out */
   async #collectChildFrames(tabId, frameTree, out) {
+    const hasChildren = Array.isArray(frameTree?.childFrames) && frameTree.childFrames.length > 0;
+    if (!hasChildren) return;
+    if (!this.autoAttached.has(tabId)) {
+      await this.#ensureAutoAttach(tabId).catch(() => {});
+    }
     const attachedFrames = this.frameSessions.get(tabId);
     const queue = [];
     for (const child of frameTree.childFrames ?? []) queue.push({ node: child, depth: 1 });
@@ -1589,6 +2035,7 @@ export class BridgeBrowser {
   async click(elementIndex, { tabId, clickCount = 1, button = "left", modifiers, x, y, settle = false } = {}) {
     const id = await this.#resolveTab(tabId);
     await this.attach(id);
+    await this.#ensureVisibleForInputOrCapture(id);
     const modMask = parseModifiers(modifiers);
 
     if ((elementIndex === undefined || elementIndex === null || elementIndex === "") &&
@@ -1653,21 +2100,53 @@ export class BridgeBrowser {
     }
     const val = response?.result?.value;
     const status = val && typeof val === "object" ? val.status : val;
+    const actualValue = val && typeof val === "object" && val.value !== undefined ? val.value : undefined;
     if (status === "needs-click") {
       await this.#clickNode(id, node, { clickCount: 1, button: "left", modifiers: 0 });
     }
     if (settle) await this.#waitForSettle(id);
-    return { tab_id: String(id), ok: true, action: "set_value", index: String(elementIndex) };
+    return {
+      tab_id: String(id),
+      ok: true,
+      action: "set_value",
+      index: String(elementIndex),
+      ...(actualValue !== undefined ? { value: actualValue } : {}),
+    };
   }
 
-  /** @param {string} text @param {{tabId?:unknown, elementIndex?:unknown, settle?:boolean}} [options] */
-  async typeText(text, { tabId, elementIndex, settle = false } = {}) {
+  /** @param {string} text @param {{tabId?:unknown, elementIndex?:unknown, settle?:boolean, keyEvents?:boolean}} [options] */
+  async typeText(text, { tabId, elementIndex, settle = false, keyEvents = false } = {}) {
     const id = await this.#resolveTab(tabId);
     await this.attach(id);
     if (elementIndex !== undefined && elementIndex !== null && elementIndex !== "") {
       await this.click(elementIndex, { tabId: id });
     }
-    await this.#cdp(id, "Input.insertText", { text: String(text) });
+    await this.#ensureVisibleForInputOrCapture(id);
+    const str = String(text);
+    if (keyEvents) {
+      const batch = [];
+      const flushBatch = async () => {
+        if (batch.length === 0) return;
+        await this.#cdpBatch(id, batch.splice(0, batch.length));
+      };
+      for (const ch of str) {
+        if (ch === "\n" || ch === "\r") {
+          batch.push(
+            { method: "Input.dispatchKeyEvent", params: { type: "rawKeyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13, commands: ["insertNewline"] } },
+            { method: "Input.dispatchKeyEvent", params: { type: "char", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13, text: "\r", unmodifiedText: "\r" } },
+            { method: "Input.dispatchKeyEvent", params: { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 } },
+          );
+        } else if (/^[\x20-\x7e]$/u.test(ch)) {
+          batch.push(...asciiKeyEventCommands(ch));
+        } else {
+          await flushBatch();
+          await this.#cdp(id, "Input.insertText", { text: ch });
+        }
+      }
+      await flushBatch();
+    } else {
+      await this.#cdp(id, "Input.insertText", { text: str });
+    }
     if (settle) await this.#waitForSettle(id);
     return { tab_id: String(id), ok: true, action: "type_text" };
   }
@@ -1688,6 +2167,7 @@ export class BridgeBrowser {
 
   /** @param {number} tabId @param {string} combo @param {string|null} [sessionId] */
   async #sendKeyCombo(tabId, combo, sessionId = null) {
+    await this.#ensureVisibleForInputOrCapture(tabId);
     const key = parseKeyCombo(combo);
     const base = {
       key: key.key,
@@ -1704,6 +2184,7 @@ export class BridgeBrowser {
         { method: "Input.dispatchKeyEvent", params: { type: "keyUp", ...base } },
       ], sessionId);
     } else {
+      const commands = editingCommandsForKey(key);
       await this.#cdpBatch(tabId, [
         {
           method: "Input.dispatchKeyEvent",
@@ -1711,6 +2192,7 @@ export class BridgeBrowser {
             type: key.text ? "keyDown" : "rawKeyDown",
             ...base,
             ...(key.text ? { text: key.text, unmodifiedText: key.text } : {}),
+            ...(commands ? { commands } : {}),
           },
         },
         { method: "Input.dispatchKeyEvent", params: { type: "keyUp", ...base } },
@@ -1719,8 +2201,20 @@ export class BridgeBrowser {
     return key;
   }
 
-  /** @param {"up"|"down"|"left"|"right"} direction @param {{tabId?:unknown, elementIndex?:unknown, pages?:number, x?:number, y?:number}} [options] */
-  async scroll(direction, { tabId, elementIndex, pages = 1, x, y } = {}) {
+  /** @param {"up"|"down"|"left"|"right"} direction @param {{tabId?:unknown, elementIndex?:unknown, selector?:string, frame?:string, pages?:number, deltaX?:number, deltaY?:number, x?:number, y?:number}} [options] */
+  async scroll(direction, { tabId, elementIndex, selector, frame, pages = 1, deltaX, deltaY, x, y } = {}) {
+    if (selector) {
+      const amount = Number.isFinite(deltaY) ? Number(deltaY) : (500 * Math.max(1, Number(pages) || 1));
+      const horiz = Number.isFinite(deltaX) ? Number(deltaX) : amount;
+      const by = {
+        up: { deltaX: 0, deltaY: -Math.abs(amount) },
+        down: { deltaX: 0, deltaY: Math.abs(amount) },
+        left: { deltaX: -Math.abs(horiz), deltaY: 0 },
+        right: { deltaX: Math.abs(horiz), deltaY: 0 },
+      }[direction];
+      if (!by) throw new Error(`Unsupported scroll direction: ${direction}`);
+      return await this.locatorScroll(selector, { tabId, frame, mode: "by", ...by });
+    }
     const id = await this.#resolveTab(tabId);
     await this.attach(id);
     const delta = 500 * Math.max(1, Number(pages) || 1);
@@ -1748,6 +2242,7 @@ export class BridgeBrowser {
       }
       point = { x: Math.floor(viewport.clientWidth / 2), y: Math.floor(viewport.clientHeight / 2) };
     }
+    await this.#ensureVisibleForInputOrCapture(id);
     await this.#cdp(id, "Input.dispatchMouseEvent", { type: "mouseWheel", x: point.x, y: point.y, ...deltas });
     return { tab_id: String(id), ok: true, action: "scroll", direction, pages };
   }
@@ -1779,6 +2274,7 @@ export class BridgeBrowser {
     } else {
       throw new Error("hover requires element_index, selector, or (x, y) coordinates");
     }
+    await this.#ensureVisibleForInputOrCapture(id);
     await this.#cdp(id, "Input.dispatchMouseEvent", {
       type: "mouseMoved",
       x: point.x,
@@ -1788,7 +2284,264 @@ export class BridgeBrowser {
       clickCount: 0,
       modifiers: 0,
     });
+    const st = this.#tabState(id);
+    st.mouse.x = point.x;
+    st.mouse.y = point.y;
     return { tab_id: String(id), ok: true, action: "hover", x: point.x, y: point.y };
+  }
+
+  /**
+   * Move mouse pointer (supporting `steps` interpolation and held `buttons` state for dragging).
+   * @param {number} x
+   * @param {number} y
+   * @param {{tabId?:unknown, steps?:number}} [options]
+   */
+  async mouseMove(x, y, { tabId, steps = 1 } = {}) {
+    const id = await this.#resolveTab(tabId);
+    await this.attach(id);
+    const nx = Number(x);
+    const ny = Number(y);
+    if (!Number.isFinite(nx) || !Number.isFinite(ny)) {
+      throw new Error("mouseMove requires finite (x, y) coordinates");
+    }
+    const state = this.#tabState(id);
+    const startX = state.mouse.x;
+    const startY = state.mouse.y;
+    const count = Math.max(1, Math.min(60, Number(steps) || 1));
+    await this.#ensureVisibleForInputOrCapture(id);
+    const makeMoveCmd = (ratio) => ({
+      method: "Input.dispatchMouseEvent",
+      params: {
+        type: "mouseMoved",
+        x: startX + (nx - startX) * ratio,
+        y: startY + (ny - startY) * ratio,
+        button: state.mouse.button,
+        buttons: state.mouse.buttons,
+        clickCount: 0,
+        modifiers: 0,
+      },
+    });
+    const makeDragCmd = (type, px, py, data) => ({
+      method: "Input.dispatchDragEvent",
+      params: { type, x: px, y: py, data, modifiers: 0 },
+    });
+
+    if (state.mouseDragIntercepting && (state.mouse.buttons & 1)) {
+      if (state.lastInterceptedDrag) {
+        const dragData = state.lastInterceptedDrag;
+        const dragBatch = [];
+        if (!state.mouseDragActive) {
+          dragBatch.push(makeDragCmd("dragEnter", startX, startY, dragData));
+          state.mouseDragActive = true;
+        }
+        for (let i = 1; i <= count; i++) {
+          const r = i / count;
+          dragBatch.push(makeDragCmd("dragOver", startX + (nx - startX) * r, startY + (ny - startY) * r, dragData));
+        }
+        await this.#cdpBatch(id, dragBatch);
+      } else {
+        const initSteps = count === 1 ? 1 : Math.max(1, Math.min(3, Math.ceil(count / 2)));
+        const initBatch = [];
+        for (let i = 1; i <= initSteps; i++) initBatch.push(makeMoveCmd(i / count));
+        await this.#cdpBatch(id, initBatch);
+        if (!state.mouseDragProbeDone && !state.lastInterceptedDrag && state.hasEvents) {
+          state.mouseDragProbeDone = true;
+          await this.#waitForTabWakeup(id, 5);
+        }
+        if (state.lastInterceptedDrag) {
+          const dragData = state.lastInterceptedDrag;
+          const dragBatch = [makeDragCmd("dragEnter", startX, startY, dragData)];
+          for (let i = initSteps; i <= count; i++) {
+            const r = i / count;
+            dragBatch.push(makeDragCmd("dragOver", startX + (nx - startX) * r, startY + (ny - startY) * r, dragData));
+          }
+          state.mouseDragActive = true;
+          await this.#cdpBatch(id, dragBatch);
+        } else if (initSteps < count) {
+          const restBatch = [];
+          for (let i = initSteps + 1; i <= count; i++) restBatch.push(makeMoveCmd(i / count));
+          await this.#cdpBatch(id, restBatch);
+        }
+      }
+    } else if (count === 1) {
+      await this.#cdp(id, "Input.dispatchMouseEvent", {
+        type: "mouseMoved",
+        x: nx,
+        y: ny,
+        button: state.mouse.button,
+        buttons: state.mouse.buttons,
+        clickCount: 0,
+        modifiers: 0,
+      });
+    } else {
+      const commands = [];
+      for (let i = 1; i <= count; i++) commands.push(makeMoveCmd(i / count));
+      await this.#cdpBatch(id, commands);
+    }
+    state.mouse.x = nx;
+    state.mouse.y = ny;
+    return { tab_id: String(id), ok: true, action: "mouse.move", x: nx, y: ny };
+  }
+
+  /**
+   * Press and hold a mouse button at the current pointer coordinates.
+   * @param {{tabId?:unknown, button?:string, clickCount?:number}} [options]
+   */
+  async mouseDown({ tabId, button = "left", clickCount = 1 } = {}) {
+    const id = await this.#resolveTab(tabId);
+    await this.attach(id);
+    const state = this.#tabState(id);
+    const btn = ["left", "right", "middle"].includes(String(button || "left")) ? String(button || "left") : "left";
+    state.mouse.button = btn;
+    state.mouse.buttons |= buttonMask(btn);
+    await this.#ensureVisibleForInputOrCapture(id);
+    const pressedParams = {
+      type: "mousePressed",
+      x: state.mouse.x,
+      y: state.mouse.y,
+      button: btn,
+      buttons: state.mouse.buttons,
+      clickCount: Math.max(1, Number(clickCount) || 1),
+      modifiers: 0,
+    };
+    if (btn === "left") {
+      state.lastInterceptedDrag = null;
+      state.mouseDragActive = false;
+      state.mouseDragProbeDone = false;
+      const res = await this.#cdpBatch(id, [
+        { method: "Input.setInterceptDrags", params: { enabled: true }, ignoreError: true },
+        { method: "Input.dispatchMouseEvent", params: pressedParams },
+      ]);
+      state.mouseDragIntercepting = !res?.[0]?.error;
+    } else {
+      await this.#cdp(id, "Input.dispatchMouseEvent", pressedParams);
+    }
+    return { tab_id: String(id), ok: true, action: "mouse.down", x: state.mouse.x, y: state.mouse.y, button: btn };
+  }
+
+  /**
+   * Release a mouse button at the current pointer coordinates.
+   * @param {{tabId?:unknown, button?:string, clickCount?:number}} [options]
+   */
+  async mouseUp({ tabId, button = "left", clickCount = 1 } = {}) {
+    const id = await this.#resolveTab(tabId);
+    await this.attach(id);
+    const state = this.#tabState(id);
+    const btn = ["left", "right", "middle"].includes(String(button || "left")) ? String(button || "left") : "left";
+    state.mouse.buttons &= ~buttonMask(btn);
+    await this.#ensureVisibleForInputOrCapture(id);
+    const releasedParams = {
+      type: "mouseReleased",
+      x: state.mouse.x,
+      y: state.mouse.y,
+      button: btn,
+      buttons: state.mouse.buttons,
+      clickCount: Math.max(1, Number(clickCount) || 1),
+      modifiers: 0,
+    };
+    if (state.mouseDragIntercepting && btn === "left") {
+      try {
+        const batch = [];
+        if (state.lastInterceptedDrag) {
+          const d = state.lastInterceptedDrag;
+          batch.push(
+            { method: "Input.dispatchDragEvent", params: { type: "dragEnter", x: state.mouse.x, y: state.mouse.y, data: d, modifiers: 0 } },
+            { method: "Input.dispatchDragEvent", params: { type: "dragOver", x: state.mouse.x, y: state.mouse.y, data: d, modifiers: 0 } },
+            { method: "Input.dispatchDragEvent", params: { type: "dragOver", x: state.mouse.x, y: state.mouse.y, data: d, modifiers: 0 } },
+            { method: "Input.dispatchDragEvent", params: { type: "drop", x: state.mouse.x, y: state.mouse.y, data: d, modifiers: 0 } },
+          );
+        }
+        batch.push(
+          { method: "Input.dispatchMouseEvent", params: releasedParams },
+          { method: "Input.setInterceptDrags", params: { enabled: false }, ignoreError: true },
+        );
+        await this.#cdpBatch(id, batch);
+      } finally {
+        state.mouseDragIntercepting = false;
+        state.mouseDragActive = false;
+        state.lastInterceptedDrag = null;
+      }
+    } else {
+      await this.#cdp(id, "Input.dispatchMouseEvent", releasedParams);
+    }
+    if (state.mouse.buttons === 0) state.mouse.button = "none";
+    return { tab_id: String(id), ok: true, action: "mouse.up", x: state.mouse.x, y: state.mouse.y, button: btn };
+  }
+
+  /**
+   * Dispatch a raw mouseWheel event at explicit (x, y), last pointer position, or viewport center.
+   * @param {number} deltaX
+   * @param {number} deltaY
+   * @param {{tabId?:unknown, x?:number, y?:number}} [options]
+   */
+  async mouseWheel(deltaX, deltaY, { tabId, x, y } = {}) {
+    const id = await this.#resolveTab(tabId);
+    await this.attach(id);
+    const state = this.#tabState(id);
+    let px = Number(x);
+    let py = Number(y);
+    if (!Number.isFinite(px) || !Number.isFinite(py)) {
+      if (state.mouse.x > 0 || state.mouse.y > 0) {
+        px = state.mouse.x;
+        py = state.mouse.y;
+      } else {
+        let viewport = this.viewportSizeCache.get(id);
+        if (!viewport) {
+          const metrics = await this.#cdp(id, "Page.getLayoutMetrics");
+          const vp = metrics?.cssLayoutViewport ?? metrics?.layoutViewport ?? { clientWidth: 1280, clientHeight: 800 };
+          viewport = { clientWidth: vp.clientWidth || 1280, clientHeight: vp.clientHeight || 800 };
+          this.viewportSizeCache.set(id, viewport);
+        }
+        px = Math.floor(viewport.clientWidth / 2);
+        py = Math.floor(viewport.clientHeight / 2);
+      }
+    }
+    await this.#ensureVisibleForInputOrCapture(id);
+    await this.#cdp(id, "Input.dispatchMouseEvent", {
+      type: "mouseWheel",
+      x: px,
+      y: py,
+      deltaX: Number(deltaX) || 0,
+      deltaY: Number(deltaY) || 0,
+    });
+    return { tab_id: String(id), ok: true, action: "mouse.wheel", x: px, y: py, deltaX: Number(deltaX) || 0, deltaY: Number(deltaY) || 0 };
+  }
+
+  /** @param {string} combo @param {{tabId?:unknown}} [options] */
+  async keyboardDown(combo, { tabId } = {}) {
+    const id = await this.#resolveTab(tabId);
+    await this.attach(id);
+    await this.#ensureVisibleForInputOrCapture(id);
+    const key = parseKeyCombo(combo);
+    await this.#cdp(id, "Input.dispatchKeyEvent", {
+      type: key.text ? "keyDown" : "rawKeyDown",
+      key: key.key,
+      code: key.code,
+      windowsVirtualKeyCode: key.windowsVirtualKeyCode,
+      nativeVirtualKeyCode: key.windowsVirtualKeyCode,
+      modifiers: key.modifiers,
+      location: 0,
+      ...(key.text ? { text: key.text, unmodifiedText: key.text } : {}),
+    });
+    return { tab_id: String(id), ok: true, action: "keyboard.down", key: combo };
+  }
+
+  /** @param {string} combo @param {{tabId?:unknown}} [options] */
+  async keyboardUp(combo, { tabId } = {}) {
+    const id = await this.#resolveTab(tabId);
+    await this.attach(id);
+    await this.#ensureVisibleForInputOrCapture(id);
+    const key = parseKeyCombo(combo);
+    await this.#cdp(id, "Input.dispatchKeyEvent", {
+      type: "keyUp",
+      key: key.key,
+      code: key.code,
+      windowsVirtualKeyCode: key.windowsVirtualKeyCode,
+      nativeVirtualKeyCode: key.windowsVirtualKeyCode,
+      modifiers: key.modifiers,
+      location: 0,
+    });
+    return { tab_id: String(id), ok: true, action: "keyboard.up", key: combo };
   }
 
   /**
@@ -1808,27 +2561,78 @@ export class BridgeBrowser {
       throw new Error("drag requires valid start and end coordinates or element indices");
     }
     const count = Math.max(2, Math.min(28, Number(steps) || 8));
-    const commands = [
-      { method: "Input.dispatchMouseEvent", params: { type: "mouseMoved", x: start.x, y: start.y, button: "none", buttons: 0, clickCount: 0, modifiers: 0 } },
-      { method: "Input.dispatchMouseEvent", params: { type: "mousePressed", x: start.x, y: start.y, button: "left", buttons: 1, clickCount: 1, modifiers: 0 } },
-    ];
-    for (let i = 1; i <= count; i++) {
-      const ratio = i / count;
-      commands.push({
-        method: "Input.dispatchMouseEvent",
-        params: {
-          type: "mouseMoved",
-          x: start.x + (end.x - start.x) * ratio,
-          y: start.y + (end.y - start.y) * ratio,
-          button: "left",
-          buttons: 1,
-          clickCount: 0,
-          modifiers: 0,
-        },
-      });
+    await this.#ensureVisibleForInputOrCapture(id);
+    const state = this.#tabState(id);
+    state.lastInterceptedDrag = null;
+    const initSteps = Math.min(count, Math.max(2, Math.ceil(count / 2)));
+    const makeMove = (ratio, buttons = 1, button = "left") => ({
+      method: "Input.dispatchMouseEvent",
+      params: {
+        type: "mouseMoved",
+        x: start.x + (end.x - start.x) * ratio,
+        y: start.y + (end.y - start.y) * ratio,
+        button,
+        buttons,
+        clickCount: 0,
+        modifiers: 0,
+      },
+    });
+    const releaseCmd = {
+      method: "Input.dispatchMouseEvent",
+      params: { type: "mouseReleased", x: end.x, y: end.y, button: "left", buttons: 0, clickCount: 1, modifiers: 0 },
+    };
+    let interceptOk = false;
+    let dragInterceptCleared = false;
+    try {
+      const startBatch = [
+        { method: "Input.setInterceptDrags", params: { enabled: true }, ignoreError: true },
+        makeMove(0, 0, "none"),
+        { method: "Input.dispatchMouseEvent", params: { type: "mousePressed", x: start.x, y: start.y, button: "left", buttons: 1, clickCount: 1, modifiers: 0 } },
+      ];
+      for (let i = 1; i <= initSteps; i++) startBatch.push(makeMove(i / count));
+      const startResults = await this.#cdpBatch(id, startBatch);
+      interceptOk = !startResults?.[0]?.error;
+      if (!state.lastInterceptedDrag && interceptOk && state.hasEvents) {
+        await this.#waitForTabWakeup(id, 5);
+      }
+      const dragData = state.lastInterceptedDrag;
+      if (dragData) {
+        const makeDrag = (type, x, y) => ({
+          method: "Input.dispatchDragEvent",
+          params: { type, x, y, data: dragData, modifiers: 0 },
+        });
+        const dragBatch = [makeDrag("dragEnter", start.x, start.y)];
+        for (let i = 1; i < count; i++) {
+          const ratio = i / count;
+          dragBatch.push(makeDrag("dragOver", start.x + (end.x - start.x) * ratio, start.y + (end.y - start.y) * ratio));
+        }
+        dragBatch.push(
+          makeDrag("dragEnter", end.x, end.y),
+          makeDrag("dragOver", end.x, end.y),
+          makeDrag("dragOver", end.x, end.y),
+          makeDrag("dragOver", end.x, end.y),
+          makeDrag("drop", end.x, end.y),
+          releaseCmd,
+          ...(interceptOk ? [{ method: "Input.setInterceptDrags", params: { enabled: false }, ignoreError: true }] : []),
+        );
+        await this.#cdpBatch(id, dragBatch);
+        if (interceptOk) dragInterceptCleared = true;
+      } else {
+        const finishBatch = [];
+        for (let i = initSteps + 1; i <= count; i++) finishBatch.push(makeMove(i / count));
+        finishBatch.push(releaseCmd);
+        if (interceptOk) {
+          finishBatch.push({ method: "Input.setInterceptDrags", params: { enabled: false }, ignoreError: true });
+        }
+        await this.#cdpBatch(id, finishBatch);
+        if (interceptOk) dragInterceptCleared = true;
+      }
+    } finally {
+      state.lastInterceptedDrag = null;
+      if (interceptOk && !dragInterceptCleared) {
+        await this.#cdp(id, "Input.setInterceptDrags", { enabled: false }).catch(() => {});
+      }
     }
-    commands.push({ method: "Input.dispatchMouseEvent", params: { type: "mouseReleased", x: end.x, y: end.y, button: "left", buttons: 0, clickCount: 1, modifiers: 0 } });
-    await this.#cdpBatch(id, commands);
     return { tab_id: String(id), ok: true, action: "drag", from: start, to: end };
   }
 
@@ -1847,14 +2651,26 @@ export class BridgeBrowser {
     if (specs.length === 0) throw new Error("selectOption requires value, label, or index");
 
     if (selector) {
-      const { result } = await this.#runLocatorWithAutoWait(id, selector, {
-        frame,
-        mutation: "select",
-        select: specs,
-        force,
-        timeoutMs,
-      });
-      return { tab_id: String(id), ok: true, action: "select_option", selector, ...(frame ? { frame } : {}), selected: result.selected };
+      try {
+        const { result } = await this.#runLocatorWithAutoWait(id, selector, {
+          frame,
+          mutation: "select",
+          select: specs,
+          force,
+          timeoutMs,
+        });
+        return { tab_id: String(id), ok: true, action: "select_option", selector, ...(frame ? { frame } : {}), selected: result.selected };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (!/did not match a <select> element/i.test(msg)) throw err;
+        const selected = await this.#selectCustomAriaOption(
+          id,
+          null,
+          () => this.locatorClick(selector, { tabId: id, frame, force, timeoutMs }),
+          specs,
+        );
+        return { tab_id: String(id), ok: true, action: "select_option", selector, ...(frame ? { frame } : {}), selected };
+      }
     }
 
     if (elementIndex === undefined || elementIndex === null || elementIndex === "") {
@@ -1871,9 +2687,82 @@ export class BridgeBrowser {
       returnByValue: true,
     });
     if (response?.exceptionDetails) {
-      throw new Error(response.exceptionDetails.exception?.description || response.exceptionDetails.text || "selectOption failed");
+      const errMsg = response.exceptionDetails.exception?.description || response.exceptionDetails.text || "selectOption failed";
+      if (!/not a <select>/i.test(errMsg)) {
+        throw new Error(errMsg);
+      }
+      const selected = await this.#selectCustomAriaOption(
+        id,
+        sessionId,
+        () => this.click(elementIndex, { tabId: id }),
+        specs,
+      );
+      return { tab_id: String(id), ok: true, action: "select_option", selected };
     }
     return { tab_id: String(id), ok: true, action: "select_option", selected: response?.result?.value ?? [] };
+  }
+
+  /**
+   * Fallback for custom ARIA combobox/listbox triggers (React/Radix/HeadlessUI):
+   * clicks trigger, polls visible popup options (<= 800ms), matches by index/value/label, and clicks it.
+   * @param {number} tabId
+   * @param {string|null} sessionId
+   * @param {() => Promise<unknown>} openTrigger
+   * @param {Array<{value?:string,label?:string,index?:number}>} specs
+   */
+  async #selectCustomAriaOption(tabId, sessionId, openTrigger, specs) {
+    await openTrigger();
+    const spec = specs[0] || {};
+    const deadline = Date.now() + 800;
+    const pickFn = `(() => {
+      const spec = ${JSON.stringify(spec)};
+      const rawCandidates = Array.from(document.querySelectorAll('[role="option"], [role="menuitem"], [role="listbox"] li, ul[role="menu"] li'));
+      const candidates = rawCandidates.filter((el) => {
+        const s = getComputedStyle(el);
+        if (!s || s.display === "none" || s.visibility === "hidden" || parseFloat(s.opacity || "1") < 0.05) return false;
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0;
+      });
+      if (candidates.length === 0) return { found: false };
+      let match = null;
+      if (spec.index !== undefined) {
+        match = candidates[Number(spec.index)] || null;
+      } else {
+        const needle = String(spec.label ?? spec.value ?? "").trim().toLowerCase();
+        match = candidates.find((el) => (el.innerText || el.textContent || "").trim().toLowerCase() === needle)
+          || candidates.find((el) => (el.getAttribute("data-value") || "").toLowerCase() === needle)
+          || candidates.find((el) => (el.innerText || el.textContent || "").trim().toLowerCase().includes(needle));
+      }
+      if (!match) {
+        return {
+          found: true,
+          matched: false,
+          options: candidates.slice(0, 12).map((el) => (el.innerText || el.textContent || "").trim()),
+        };
+      }
+      if (match.getAttribute("aria-disabled") === "true" || match.hasAttribute("disabled")) {
+        return { found: true, disabled: true, text: (match.innerText || match.textContent || "").trim() };
+      }
+      match.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+      match.click();
+      return { found: true, matched: true, text: (match.innerText || match.textContent || "").trim() };
+    })()`;
+    let lastOptions = [];
+    while (true) {
+      const res = await this.#cdpTarget(tabId, sessionId, "Runtime.evaluate", {
+        expression: pickFn,
+        returnByValue: true,
+      });
+      const val = res?.result?.value;
+      if (val?.disabled) throw new Error(`Select option is disabled: ${val.text}`);
+      if (val?.matched) return [val.text];
+      if (val?.found && Array.isArray(val.options)) lastOptions = val.options;
+      if (Date.now() >= deadline) {
+        const hint = lastOptions.length ? ` (visible options: ${lastOptions.join(", ")})` : "";
+        throw new Error(`Select option not found: ${JSON.stringify(spec)}${hint}`);
+      }
+      await sleep(50);
+    }
   }
 
   /**
@@ -1887,17 +2776,25 @@ export class BridgeBrowser {
     let backendNodeId;
     let sessionId = null;
     let sameOriginFrames = null;
+    let frameWorldId = null;
     if (frame) {
       const resolved = await this.#resolveFrameRoute(id, frame);
       if (resolved.kind === "same-origin") sameOriginFrames = resolved.selectors;
-      else sessionId = resolved.sessionId;
+      else if (resolved.kind === "frame-world") {
+        sessionId = resolved.sessionId ?? null;
+        frameWorldId = resolved.frameId ?? null;
+      } else {
+        sessionId = resolved.sessionId;
+      }
     }
     const waitBudget = timeoutMs !== undefined ? Math.max(0, Number(timeoutMs) || 0) : DEFAULT_LOCATOR_TIMEOUT_MS;
     const deadline = Date.now() + waitBudget;
     const expr = locatorResolveNodeExpression(selector, { sameOriginFrames });
     while (true) {
+      const contextId = frameWorldId ? await this.#ensureIsolatedWorld(id, frameWorldId, sessionId) : null;
       const response = await this.#cdpTarget(id, sessionId, "Runtime.evaluate", {
         expression: expr,
+        ...(Number.isSafeInteger(contextId) ? { contextId } : {}),
         returnByValue: false,
         awaitPromise: false,
       });
@@ -2013,7 +2910,7 @@ export class BridgeBrowser {
     const actionResult = await action();
     const deadline = Date.now() + Math.max(100, Number(timeoutMs) || DEFAULT_LOAD_TIMEOUT_MS);
     let lastUrlPoll = 0;
-    const matchesTargetUrl = (candidate) => typeof candidate === "string" && (url instanceof RegExp
+    const matchesTargetUrl = (candidate) => typeof candidate === "string" && (types.isRegExp(url)
       ? url.test(candidate)
       : (sameUrl(candidate, url) || candidate.includes(url)));
     while (Date.now() < deadline) {
@@ -2203,7 +3100,7 @@ export class BridgeBrowser {
     if (url !== undefined) {
       const tabState = this.#tabState(id);
       let lastEvalAt = 0;
-      const matchesUrl = (candidate) => typeof candidate === "string" && (url instanceof RegExp
+      const matchesUrl = (candidate) => typeof candidate === "string" && (types.isRegExp(url)
         ? url.test(candidate)
         : (sameUrl(candidate, url) || candidate.includes(url)));
       while (Date.now() < deadline) {
@@ -2237,7 +3134,7 @@ export class BridgeBrowser {
         }
         const left = deadline - Date.now();
         if (left <= 0) break;
-        if (Date.now() - attemptStart < 20) await sleep(Math.min(50, left));
+        if (Date.now() - attemptStart < 20) await sleep(Math.min(15, left));
       }
       throw new Error(`Timed out after ${timeoutMs}ms waiting for text ${JSON.stringify(text)}`);
     }
@@ -2257,7 +3154,7 @@ export class BridgeBrowser {
         }
         const left = deadline - Date.now();
         if (left <= 0) break;
-        if (Date.now() - attemptStart < 20) await sleep(Math.min(50, left));
+        if (Date.now() - attemptStart < 20) await sleep(Math.min(15, left));
       }
       throw new Error(`Timed out after ${timeoutMs}ms waiting for selector ${JSON.stringify(selector)} to become ${state}`);
     }
@@ -2662,7 +3559,8 @@ export class BridgeBrowser {
   }
 
   /**
-   * Inspect DOM elements at viewport coordinates (x, y) and generate ranked locators.
+   * Inspect DOM elements at viewport coordinates (x, y) and generate ranked locators plus optional
+   * UI framework component/source metadata (React Fiber / Vue / Svelte).
    * @param {number} x
    * @param {number} y
    * @param {{tabId?:unknown}} [options]
@@ -2670,16 +3568,62 @@ export class BridgeBrowser {
   async inspectElement(x, y, { tabId } = {}) {
     const id = await this.#resolveTab(tabId);
     await this.attach(id);
-    const result = await this.#evaluateRaw(id, inspectElementAtPointExpression(x, y));
-    return { tab_id: String(id), ...(result ?? { x, y, elements: [] }) };
+    const [result, source] = await Promise.all([
+      this.#evaluateRaw(id, inspectElementAtPointExpression(x, y)),
+      this.#evaluateRaw(id, sourceInspectAtPointExpression(x, y)).catch(() => null),
+    ]);
+    return {
+      tab_id: String(id),
+      ...(result ?? { x, y, elements: [] }),
+      ...(source ? { source } : {}),
+    };
+  }
+
+  /**
+   * Inspect React Fiber / Vue 3 / Svelte component name, source location, and sanitized props for a locator.
+   * @param {string} selector
+   * @param {{tabId?:unknown, frame?:string, timeoutMs?:number}} [options]
+   */
+  async locatorSourceLocation(selector, { tabId, frame, timeoutMs } = {}) {
+    const id = await this.#resolveTab(tabId);
+    await this.attach(id);
+    const { backendNodeId, sessionId } = await this.#resolveLocatorBackendNode(id, selector, {
+      frame,
+      timeoutMs,
+      fallbackCss: true,
+    });
+    if (!Number.isSafeInteger(backendNodeId)) {
+      throw new Error(`Locator did not resolve to a DOM node: ${selector}`);
+    }
+    const resolved = await this.#cdpTarget(id, sessionId, "DOM.resolveNode", { backendNodeId });
+    const objectId = resolved?.object?.objectId;
+    if (!objectId) {
+      return { tab_id: String(id), selector, source: null };
+    }
+    try {
+      const response = await this.#cdpTarget(id, sessionId, "Runtime.callFunctionOn", {
+        objectId,
+        functionDeclaration: sourceInspectFunctionDeclaration(),
+        returnByValue: true,
+      });
+      return {
+        tab_id: String(id),
+        selector,
+        ...(frame ? { frame } : {}),
+        source: response?.result?.value ?? null,
+      };
+    } finally {
+      await this.#cdpTarget(id, sessionId, "Runtime.releaseObject", { objectId }).catch(() => {});
+    }
   }
 
   /**
    * Return a clean Playwright-style YAML ARIA snapshot (with child iframes) without numeric clutter.
-   * Also syncs the AX baseline in-memory so subsequent diff calls recognize unchanged trees.
-   * @param {{tabId?:unknown, maxLines?:number, mode?:"full"|"compact"|"interactive"}} [options]
+   * Also syncs the AX baseline in-memory so subsequent diff calls recognize unchanged trees, and
+   * optionally emits `[ref=N]` annotations aligned with `this.axCache` for direct `page.click(N)` / `page.fill(N, v)`.
+   * @param {{tabId?:unknown, maxLines?:number, mode?:"full"|"compact"|"interactive", refs?:boolean, collapseRepeated?:boolean}} [options]
    */
-  async ariaSnapshot({ tabId, maxLines = 2_000, mode = "compact" } = {}) {
+  async ariaSnapshot({ tabId, maxLines = 2_000, mode = "compact", refs = false, collapseRepeated } = {}) {
     const id = await this.#resolveTab(tabId, { autoCreate: true });
     await this.attach(id);
     await Promise.all([
@@ -2690,8 +3634,10 @@ export class BridgeBrowser {
       this.#cdp(id, "Accessibility.getFullAXTree"),
       this.#cdp(id, "Page.getFrameTree").catch(() => null),
     ]);
+    const dedupedMainNodes = await this.#annotateDuplicateInteractiveDecoys(id, mainTree?.nodes ?? [], { mode });
+    const mainNodes = await this.#annotateUnnamedIconButtons(id, dedupedMainNodes);
     const frameTrees = [{
-      nodes: mainTree?.nodes ?? [],
+      nodes: mainNodes,
       frameId: null,
       sessionId: null,
       depth: 0,
@@ -2699,14 +3645,242 @@ export class BridgeBrowser {
     if (frameTreeResp?.frameTree) {
       await this.#collectChildFrames(id, frameTreeResp.frameTree, frameTrees);
     }
-    const snapshot = mergeFrameAriaSnapshots(frameTrees, { maxLines, mode });
+    const baseline = mergeFrameAxStates(frameTrees, { maxLines, mode, collapseRepeated });
+    this.axCache.set(id, baseline.index);
+    let refMap = null;
+    if (refs) {
+      refMap = new Map();
+      for (const [idx, info] of baseline.index.entries()) {
+        if (Number.isSafeInteger(info.backendDOMNodeId)) {
+          const refKey = `${info.frameId ?? "main"}:${info.backendDOMNodeId}`;
+          if (!refMap.has(refKey)) refMap.set(refKey, idx);
+        }
+      }
+    }
+    const snapshot = mergeFrameAriaSnapshots(frameTrees, { maxLines, mode, refMap, collapseRepeated });
     const tabState = this.#tabState(id);
     const url = String(frameTreeResp?.frameTree?.frame?.url || this.tabs.get(id)?.url || tabState.url || "");
     const documentKey = `${tabState.loaderId ?? ""}:${url}`;
-    const baseline = mergeFrameAxStates(frameTrees, { maxLines, mode });
-    this.axCache.set(id, baseline.index);
-    this.lastAxSnapshots.set(id, { documentKey, entries: baseline.entries, hasIndexedBaseline: false, mode, maxLines });
+    this.lastAxSnapshots.set(id, { documentKey, entries: baseline.entries, hasIndexedBaseline: Boolean(refs), mode, maxLines });
     return { tab_id: String(id), ...snapshot };
+  }
+
+  /**
+   * When multiple interactive AX controls share identical role + accessible name (common decoy/honeypot pattern),
+   * hit-test only those duplicate groups and suppress/tag unhittable duplicates when at least one real control remains.
+   * Zero CDP calls on pages without duplicate role+name interactive nodes.
+   * @param {number} tabId
+   * @param {Array<Record<string, any>>} nodes
+   * @param {{mode?:"full"|"compact"|"interactive"}} [options]
+   */
+  async #annotateDuplicateInteractiveDecoys(tabId, nodes, { mode = "compact" } = {}) {
+    if (!Array.isArray(nodes) || nodes.length < 2) return nodes;
+    const dupRoles = new Set(["button", "link", "menuitem", "tab", "checkbox", "radio", "ToggleButton", "RadioButton"]);
+    const groups = new Map();
+    for (const node of nodes) {
+      if (!node || node.ignored) continue;
+      const role = node.role?.value;
+      const name = String(node.name?.value ?? "").trim();
+      if (!dupRoles.has(role) || !name || !Number.isSafeInteger(node.backendDOMNodeId)) continue;
+      const key = `${role}\0${name}`;
+      let arr = groups.get(key);
+      if (!arr) {
+        arr = [];
+        groups.set(key, arr);
+      }
+      arr.push(node);
+    }
+    const dupGroups = [...groups.values()].filter((g) => g.length >= 2);
+    if (dupGroups.length === 0) return nodes;
+
+    const candidates = dupGroups.flat().slice(0, 16);
+    const hitResults = new Map();
+    await Promise.all(candidates.map(async (node) => {
+      try {
+        const batch = await this.#cdpBatch(tabId, [
+          { method: "DOM.resolveNode", params: { backendNodeId: node.backendDOMNodeId } },
+          {
+            method: "Runtime.callFunctionOn",
+            params: {
+              objectId: "$prev.object.objectId",
+              functionDeclaration: hitTestFunctionDeclaration(),
+              arguments: [{ value: false }],
+              returnByValue: true,
+            },
+          },
+          {
+            method: "Runtime.releaseObject",
+            params: { objectId: "$prev.object.objectId" },
+            fireAndForget: true,
+            batchOnly: true,
+          },
+        ]);
+        const resolvedObjectId = batch[0]?.object?.objectId;
+        if (!this.supportsCdpBatch && resolvedObjectId) {
+          void this.#cdp(tabId, "Runtime.releaseObject", { objectId: resolvedObjectId }).catch(() => {});
+        }
+        const val = batch[1]?.result?.value;
+        if (val && typeof val.hitsTarget === "boolean") {
+          hitResults.set(node.nodeId, val);
+        }
+      } catch {
+        // Ignore hit-test failures on detached/minimal mock nodes.
+      }
+    }));
+
+    const decoyIds = new Set();
+    for (const group of dupGroups) {
+      let hasHittable = false;
+      const unhittable = [];
+      for (const n of group) {
+        const res = hitResults.get(n.nodeId);
+        if (!res) continue;
+        if (res.hitsTarget) hasHittable = true;
+        else unhittable.push(n.nodeId);
+      }
+      if (hasHittable && unhittable.length > 0) {
+        for (const id of unhittable) decoyIds.add(id);
+      }
+    }
+    if (decoyIds.size === 0) return nodes;
+
+    if (mode === "full") {
+      return nodes.map((n) => (decoyIds.has(n?.nodeId)
+        ? { ...n, properties: [...(n.properties || []), { name: "unhittable", value: { value: true } }] }
+        : n));
+    }
+
+    const byId = new Map();
+    const children = new Map();
+    for (const n of nodes) {
+      if (!n || typeof n.nodeId !== "string") continue;
+      byId.set(n.nodeId, n);
+      if (typeof n.parentId === "string") {
+        let arr = children.get(n.parentId);
+        if (!arr) { arr = []; children.set(n.parentId, arr); }
+        arr.push(n.nodeId);
+      }
+    }
+    const suppressed = new Set(decoyIds);
+    const stack = [...decoyIds];
+    while (stack.length > 0) {
+      const curId = stack.pop();
+      const cur = byId.get(curId);
+      const kids = [
+        ...(Array.isArray(cur?.childIds) ? cur.childIds : []),
+        ...(children.get(curId) ?? []),
+      ];
+      for (const cid of kids) {
+        if (!suppressed.has(cid)) {
+          suppressed.add(cid);
+          stack.push(cid);
+        }
+      }
+    }
+    return nodes.map((n) => {
+      if (!n) return n;
+      if (suppressed.has(n.nodeId)) return { ...n, ignored: true, childIds: [] };
+      if (Array.isArray(n.childIds) && n.childIds.some((cid) => suppressed.has(cid))) {
+        return { ...n, childIds: n.childIds.filter((cid) => !suppressed.has(cid)) };
+      }
+      return n;
+    });
+  }
+
+  /**
+   * Populate fallback labels for unnamed icon buttons/menuitems (`button` with empty accessible name)
+   * from DOM/SVG icon hints (e.g. `data-testid="DeleteIcon"`, `title`, `svg title`, icon CSS classes).
+   * Zero CDP calls when all buttons/menuitems already have accessible names.
+   * @param {number} tabId
+   * @param {Array<Record<string, any>>} nodes
+   */
+  async #annotateUnnamedIconButtons(tabId, nodes) {
+    if (!Array.isArray(nodes) || nodes.length === 0) return nodes;
+    const iconRoles = new Set(["button", "menuitem", "ToggleButton"]);
+    const unnamed = [];
+    for (const node of nodes) {
+      if (!node || node.ignored) continue;
+      const role = node.role?.value;
+      const name = String(node.name?.value ?? "").trim();
+      if (!iconRoles.has(role) || name || !Number.isSafeInteger(node.backendDOMNodeId)) continue;
+      unnamed.push(node);
+      if (unnamed.length >= 24) break;
+    }
+    if (unnamed.length === 0) return nodes;
+
+    const hintExpr = `function() {
+      const titleCase = (str) => str.replace(/\\b([a-z])/g, (_, c) => c.toUpperCase());
+      const clean = (raw) => {
+        if (!raw || typeof raw !== "string") return "";
+        let s = raw.trim();
+        if (/^(MuiButton|MuiIconButton|MuiSvgIcon|btn|button|icon|fa-solid|fa-regular|fa-light|fa-thin|fa-duotone|fa-brands|fa-sharp|fa-fw|fa-spin|fa-pulse|fa-\\dx|fa-xs|fa-sm|fa-lg|lucide)$/i.test(s)) return "";
+        s = s.replace(/(?:Outline|Outlined|Rounded|Sharp|TwoTone|Filled)?Icon$/i, "");
+        s = s.replace(/^(?:lucide|heroicon|icon|fa|bi)[-_]+/i, "");
+        s = s.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[-_]+/g, " ").replace(/\\s+/g, " ").trim();
+        if (!s || /^Mui/i.test(s) || s.length > 48) return "";
+        return titleCase(s);
+      };
+      const candidates = [
+        this.getAttribute?.("title"),
+        this.getAttribute?.("data-testid"),
+        this.querySelector?.("svg[data-testid]")?.getAttribute("data-testid"),
+        this.querySelector?.("svg[data-lucide]")?.getAttribute("data-lucide"),
+        this.querySelector?.("[aria-label]")?.getAttribute("aria-label"),
+        this.querySelector?.("[title]")?.getAttribute("title"),
+        this.querySelector?.("svg title")?.textContent,
+        this.querySelector?.("[data-icon]")?.getAttribute("data-icon"),
+      ];
+      for (const c of candidates) {
+        const label = clean(c);
+        if (label) return label;
+      }
+      for (const iconEl of this.querySelectorAll?.("svg, i, span") || []) {
+        const cls = String(iconEl.getAttribute?.("class") || "");
+        for (const tok of cls.split(/\\s+/)) {
+          if (/^(?:lucide-|fa-|heroicon-|icon-|bi-)/i.test(tok) && tok.length > 4) {
+            const label = clean(tok);
+            if (label) return label;
+          }
+        }
+      }
+      return "";
+    }`;
+
+    const resolvedLabels = new Map();
+    await Promise.all(unnamed.map(async (node) => {
+      try {
+        const batch = await this.#cdpBatch(tabId, [
+          { method: "DOM.resolveNode", params: { backendNodeId: node.backendDOMNodeId } },
+          {
+            method: "Runtime.callFunctionOn",
+            params: {
+              objectId: "$prev.object.objectId",
+              functionDeclaration: hintExpr,
+              returnByValue: true,
+            },
+          },
+          {
+            method: "Runtime.releaseObject",
+            params: { objectId: "$prev.object.objectId" },
+            fireAndForget: true,
+            batchOnly: true,
+          },
+        ]);
+        const resolvedObjectId = batch[0]?.object?.objectId;
+        if (!this.supportsCdpBatch && resolvedObjectId) {
+          void this.#cdp(tabId, "Runtime.releaseObject", { objectId: resolvedObjectId }).catch(() => {});
+        }
+        const label = String(batch[1]?.result?.value ?? "").trim();
+        if (label) resolvedLabels.set(node.nodeId, label);
+      } catch {
+        // Ignore icon inspection errors on detached/mock nodes.
+      }
+    }));
+
+    if (resolvedLabels.size === 0) return nodes;
+    return nodes.map((n) => (resolvedLabels.has(n?.nodeId)
+      ? { ...n, name: { type: "computedString", value: resolvedLabels.get(n.nodeId) } }
+      : n));
   }
 
   /**
@@ -2894,23 +4068,136 @@ export class BridgeBrowser {
     return { tab_id: String(id), count: Number(result?.count ?? 0), value: result?.value };
   }
 
-  /** @param {string} selector @param {{tabId?:unknown, frame?:string, clickCount?:number, button?:string, modifiers?:string|string[], force?:boolean, timeoutMs?:number, settle?:boolean}} [options] */
-  async locatorClick(selector, { tabId, frame, clickCount = 1, button = "left", modifiers, force = false, timeoutMs, settle = false } = {}) {
+  /** @param {string} selector @param {{tabId?:unknown, frame?:string, clickCount?:number, button?:string, modifiers?:string|string[], force?:boolean, timeoutMs?:number, settle?:boolean, delay?:number, holdMs?:number}} [options] */
+  async locatorClick(selector, { tabId, frame, clickCount = 1, button = "left", modifiers, force = false, timeoutMs, settle = false, delay = 0, holdMs } = {}) {
     const id = await this.#resolveTab(tabId);
     await this.attach(id);
     const modMask = parseModifiers(modifiers);
-    const { inCrossOriginFrame, result: match } = await this.#runLocatorWithAutoWait(id, selector, {
-      frame,
-      mutation: "point",
-      crossOriginMutation: "click",
-      force,
-      timeoutMs,
-    });
+    const holdDelay = Math.max(0, Number(delay || holdMs || 0) || 0);
+    let locatorMatch;
+    if (!frame) {
+      [, locatorMatch] = await Promise.all([
+        this.#ensureVisibleForInputOrCapture(id),
+        this.#runLocatorWithAutoWait(id, selector, {
+          frame,
+          mutation: "point",
+          crossOriginMutation: holdDelay > 0 ? "point" : "click",
+          force,
+          timeoutMs,
+        }),
+      ]);
+    } else {
+      await this.#ensureVisibleForInputOrCapture(id);
+      locatorMatch = await this.#runLocatorWithAutoWait(id, selector, {
+        frame,
+        mutation: "point",
+        crossOriginMutation: holdDelay > 0 ? "point" : "click",
+        force,
+        timeoutMs,
+      });
+    }
+    const { inCrossOriginFrame, result: match } = locatorMatch;
     if (!inCrossOriginFrame) {
-      await this.#clickPoint(id, match.x, match.y, { clickCount, button, modifiers: modMask });
+      await this.#clickPoint(id, match.x, match.y, { clickCount, button, modifiers: modMask, delay: holdDelay });
+    } else if (holdDelay > 0) {
+      const offset = frame ? await this.#resolveFrameViewportOffset(id, frame) : null;
+      if (offset && Number.isFinite(match?.x) && Number.isFinite(match?.y)) {
+        await this.#clickPoint(id, offset.x + match.x, offset.y + match.y, { clickCount, button, modifiers: modMask, delay: holdDelay });
+      } else {
+        await this.#runLocatorWithAutoWait(id, selector, {
+          frame,
+          mutation: "click",
+          crossOriginMutation: "click",
+          force,
+          timeoutMs,
+        });
+      }
     }
     if (settle) await this.#waitForSettle(id, { expectNavigation: true });
     return { tab_id: String(id), ok: true, action: "locator_click", selector, ...(frame ? { frame } : {}) };
+  }
+
+  /**
+   * Find and click an interactive element matching `nameOrPattern` across equivalent ARIA roles
+   * (`button`, `link`, `menuitem`, `option`, `tab`, `radio`, `gridcell`, `checkbox`, `switch`, `aria-label`, pointer leaves).
+   * @param {string|RegExp} nameOrPattern
+   * @param {{tabId?:unknown, frame?:string, exact?:boolean, force?:boolean, timeoutMs?:number, settle?:boolean, delay?:number, holdMs?:number}} [options]
+   */
+  async locatorClickAny(nameOrPattern, { tabId, frame, exact = false, force = false, timeoutMs, settle = false, delay = 0, holdMs } = {}) {
+    const isRe = types.isRegExp(nameOrPattern);
+    const selector = isRe
+      ? `any=/${nameOrPattern.source}/${nameOrPattern.flags}`
+      : `any=${JSON.stringify(String(nameOrPattern ?? ""))}[exact=${exact === true ? "true" : "false"}]`;
+    const res = await this.locatorClick(selector, { tabId, frame, force, timeoutMs, settle, delay, holdMs });
+    return { ...res, action: "locator_click_any" };
+  }
+
+  /**
+   * Wait briefly inside the page until DOM mutations settle for `quietMs` (up to `timeoutMs`).
+   * @param {unknown} [tabId]
+   * @param {{timeoutMs?:number, quietMs?:number}} [options]
+   */
+  async waitForDomQuiet(tabId, { timeoutMs = 600, quietMs = 120 } = {}) {
+    const id = await this.#resolveTab(tabId);
+    await this.attach(id);
+    const maxMs = Math.max(50, Math.min(5_000, Math.round(Number(timeoutMs) || 600)));
+    const idleMs = Math.max(20, Math.min(maxMs, Math.round(Number(quietMs) || 120)));
+    const expr = `(async () => {
+      const start = Date.now();
+      const maxWait = ${maxMs};
+      const settleGap = ${idleMs};
+      if (typeof MutationObserver !== "function") {
+        await new Promise((r) => setTimeout(r, Math.min(settleGap, maxWait)));
+        return { settled: true, elapsedMs: Date.now() - start, timedOut: false };
+      }
+      return await new Promise((resolve) => {
+        let done = false;
+        let idleTimer = null;
+        let hardTimer = null;
+        let obs = null;
+        const finish = (timedOut) => {
+          if (done) return;
+          done = true;
+          if (idleTimer) clearTimeout(idleTimer);
+          if (hardTimer) clearTimeout(hardTimer);
+          try { obs?.disconnect?.(); } catch (_e) {}
+          const raf = typeof requestAnimationFrame === "function" ? requestAnimationFrame : (cb) => setTimeout(cb, 0);
+          raf(() => resolve({ settled: true, elapsedMs: Date.now() - start, timedOut }));
+        };
+        const bump = () => {
+          if (idleTimer) clearTimeout(idleTimer);
+          idleTimer = setTimeout(() => finish(false), settleGap);
+        };
+        const root = document.documentElement || document.body || document;
+        try {
+          obs = new MutationObserver(bump);
+          if (root) obs.observe(root, { childList: true, subtree: true, attributes: true, characterData: true });
+        } catch (_e) {
+          obs = null;
+        }
+        hardTimer = setTimeout(() => finish(true), maxWait);
+        bump();
+      });
+    })()`;
+    const res = await this.#evaluateRaw(id, expr, { awaitPromise: true }).catch(() => null);
+    return {
+      tab_id: String(id),
+      ok: true,
+      settled: res?.settled !== false,
+      elapsedMs: Number(res?.elapsedMs ?? idleMs),
+      timedOut: Boolean(res?.timedOut),
+    };
+  }
+
+  /** @param {number} tabId @param {string} framePath @returns {Promise<{x:number, y:number, scrollX:number, scrollY:number}|null>} */
+  async #resolveFrameViewportOffset(tabId, framePath) {
+    const parts = String(framePath || "").split(">>").map((p) => p.trim()).filter(Boolean);
+    if (parts.length === 0) return null;
+    const res = await this.#evaluateRaw(tabId, frameOffsetExpression(parts)).catch(() => null);
+    if (res?.ok === true && Number.isFinite(res.x) && Number.isFinite(res.y)) {
+      return { x: res.x, y: res.y, scrollX: Number(res.scrollX) || 0, scrollY: Number(res.scrollY) || 0 };
+    }
+    return null;
   }
 
   /** @param {string} selector @param {{tabId?:unknown, frame?:string, timeoutMs?:number}} [options] */
@@ -2949,25 +4236,50 @@ export class BridgeBrowser {
   async locatorBoundingBox(selector, { tabId, frame, timeoutMs } = {}) {
     const id = await this.#resolveTab(tabId);
     await this.attach(id);
-    const { result } = await this.#runLocatorWithAutoWait(id, selector, {
+    const { inCrossOriginFrame, result } = await this.#runLocatorWithAutoWait(id, selector, {
       frame,
       mutation: "box",
       timeoutMs,
     });
-    return result?.box ?? null;
+    if (!result?.box) return null;
+    if (inCrossOriginFrame && frame) {
+      const offset = await this.#resolveFrameViewportOffset(id, frame);
+      if (offset) {
+        return {
+          ...result.box,
+          x: offset.x + result.box.x,
+          y: offset.y + result.box.y,
+        };
+      }
+    }
+    return result.box;
   }
 
   /** @param {string} selector @param {string} value @param {{tabId?:unknown, frame?:string, force?:boolean, timeoutMs?:number, settle?:boolean}} [options] */
   async locatorFill(selector, value, { tabId, frame, force = false, timeoutMs, settle = false } = {}) {
     const id = await this.#resolveTab(tabId);
     await this.attach(id);
-    await this.#runLocatorWithAutoWait(id, selector, {
+    const str = String(value);
+    const { sessionId, result } = await this.#runLocatorWithAutoWait(id, selector, {
       frame,
       mutation: "fill",
-      value: String(value),
+      value: str,
+      preferTrustedInput: true,
       force,
       timeoutMs,
     });
+    if (result?.needsTrustedInsert === true) {
+      const targetSession = sessionId ?? null;
+      if (str.length === 0) {
+        if (result.hadValue) {
+          await this.#sendKeyCombo(id, "Backspace", targetSession);
+        }
+      } else {
+        await this.#cdpTarget(id, targetSession, "Input.insertText", { text: str }).catch((err) => (
+          targetSession ? this.#cdp(id, "Input.insertText", { text: str }) : Promise.reject(err)
+        ));
+      }
+    }
     if (settle) await this.#waitForSettle(id);
     return { tab_id: String(id), ok: true, action: "locator_fill", selector, ...(frame ? { frame } : {}) };
   }
@@ -2986,6 +4298,55 @@ export class BridgeBrowser {
     return { tab_id: String(id), ok: true, action: "locator_clear", selector, ...(frame ? { frame } : {}) };
   }
 
+  /** @param {string} selector @param {{tabId?:unknown, frame?:string, mode?:"to"|"by", top?:number, left?:number, deltaX?:number, deltaY?:number, force?:boolean, timeoutMs?:number}} [options] */
+  async locatorScroll(selector, { tabId, frame, mode = "to", top, left, deltaX, deltaY, force = false, timeoutMs } = {}) {
+    const id = await this.#resolveTab(tabId);
+    await this.attach(id);
+    const { result } = await this.#runLocatorWithAutoWait(id, selector, {
+      frame,
+      mutation: mode === "by" ? "scrollBy" : "scrollTo",
+      select: { top, left, deltaX, deltaY },
+      force,
+      timeoutMs,
+    });
+    return {
+      tab_id: String(id),
+      ok: true,
+      action: mode === "by" ? "locator_scroll_by" : "locator_scroll_to",
+      selector,
+      scrollTop: Number(result?.scrollTop ?? 0),
+      scrollLeft: Number(result?.scrollLeft ?? 0),
+      scrollHeight: Number(result?.scrollHeight ?? 0),
+      clientHeight: Number(result?.clientHeight ?? 0),
+      maxScrollTop: Number(result?.maxScrollTop ?? 0),
+      ratio: Number(result?.ratio ?? 1),
+    };
+  }
+
+  /** @param {string} selector @param {{tabId?:unknown, frame?:string, stepRatio?:number, maxSteps?:number, maxLines?:number, waitMs?:number, itemSelector?:string, force?:boolean, timeoutMs?:number}} [options] */
+  async locatorScrollCollect(selector, { tabId, frame, stepRatio, maxSteps, maxLines, waitMs, itemSelector, force = false, timeoutMs } = {}) {
+    const id = await this.#resolveTab(tabId);
+    await this.attach(id);
+    const { result } = await this.#runLocatorWithAutoWait(id, selector, {
+      frame,
+      mutation: "scrollCollect",
+      select: { stepRatio, maxSteps, maxLines, waitMs, itemSelector },
+      force,
+      timeoutMs,
+    });
+    return {
+      tab_id: String(id),
+      ok: true,
+      action: "locator_scroll_collect",
+      selector,
+      steps: Number(result?.steps ?? 0),
+      totalLines: Number(result?.totalLines ?? 0),
+      lines: Array.isArray(result?.lines) ? result.lines : [],
+      scrollHeight: Number(result?.scrollHeight ?? 0),
+      clientHeight: Number(result?.clientHeight ?? 0),
+    };
+  }
+
   /** @param {string} selector @param {string} key @param {{tabId?:unknown, frame?:string, force?:boolean, timeoutMs?:number, settle?:boolean}} [options] */
   async locatorPress(selector, key, { tabId, frame, force = false, timeoutMs, settle = false } = {}) {
     const id = await this.#resolveTab(tabId);
@@ -3002,7 +4363,7 @@ export class BridgeBrowser {
   }
 
   /** @param {string} selector @param {string} text @param {{tabId?:unknown, frame?:string, force?:boolean, timeoutMs?:number, sequentially?:boolean, delayMs?:number, settle?:boolean}} [options] */
-  async locatorType(selector, text, { tabId, frame, force = false, timeoutMs, sequentially = false, delayMs = 0, settle = false } = {}) {
+  async locatorType(selector, text, { tabId, frame, force = false, timeoutMs, sequentially = true, delayMs = 0, settle = false } = {}) {
     const id = await this.#resolveTab(tabId);
     await this.attach(id);
     const { sessionId } = await this.#runLocatorWithAutoWait(id, selector, {
@@ -3015,18 +4376,33 @@ export class BridgeBrowser {
     const targetSession = sessionId ?? null;
     if (!sequentially) {
       await this.#cdpTarget(id, targetSession, "Input.insertText", { text: value });
+    } else if (delayMs <= 0 && value.length > 0) {
+      const batch = [];
+      const flushBatch = async () => {
+        if (batch.length === 0) return;
+        await this.#cdpBatch(id, batch.splice(0, batch.length), targetSession);
+      };
+      for (const ch of value) {
+        if (ch === "\n" || ch === "\r") {
+          batch.push(
+            { method: "Input.dispatchKeyEvent", params: { type: "rawKeyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13, commands: ["insertNewline"] } },
+            { method: "Input.dispatchKeyEvent", params: { type: "char", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13, text: "\r", unmodifiedText: "\r" } },
+            { method: "Input.dispatchKeyEvent", params: { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 } },
+          );
+        } else if (/^[\x20-\x7e]$/u.test(ch)) {
+          batch.push(...asciiKeyEventCommands(ch));
+        } else {
+          await flushBatch();
+          await this.#cdpTarget(id, targetSession, "Input.insertText", { text: ch });
+        }
+      }
+      await flushBatch();
     } else {
       for (const ch of value) {
         if (ch === "\n" || ch === "\r") {
           await this.#sendKeyCombo(id, "Enter", targetSession);
         } else if (/^[\x20-\x7e]$/u.test(ch)) {
-          await this.#cdpTarget(id, targetSession, "Input.dispatchKeyEvent", {
-            type: "keyDown",
-            key: ch,
-            text: ch,
-            unmodifiedText: ch,
-          });
-          await this.#cdpTarget(id, targetSession, "Input.dispatchKeyEvent", { type: "keyUp", key: ch });
+          await this.#cdpBatch(id, asciiKeyEventCommands(ch), targetSession);
         } else {
           await this.#cdpTarget(id, targetSession, "Input.insertText", { text: ch });
         }
@@ -3035,6 +4411,20 @@ export class BridgeBrowser {
     }
     if (settle) await this.#waitForSettle(id);
     return { tab_id: String(id), ok: true, action: sequentially ? "locator_press_sequentially" : "locator_type", selector };
+  }
+
+  /** @param {string} selector @param {string|null} [needle] @param {{tabId?:unknown, frame?:string, force?:boolean, timeoutMs?:number}} [options] */
+  async locatorSelectText(selector, needle = null, { tabId, frame, force = false, timeoutMs } = {}) {
+    const id = await this.#resolveTab(tabId);
+    await this.attach(id);
+    const { result } = await this.#runLocatorWithAutoWait(id, selector, {
+      frame,
+      mutation: "selectText",
+      value: needle != null ? String(needle) : null,
+      force,
+      timeoutMs,
+    });
+    return { tab_id: String(id), ok: true, action: "locator_select_text", selector, selected: result?.selected ?? "" };
   }
 
   /**
@@ -3104,14 +4494,17 @@ export class BridgeBrowser {
     };
   }
 
-  /** @param {string} source @param {{tabId?:unknown, arg?:unknown, hasArg?:boolean}} [options] */
-  async evaluate(source, { tabId, arg, hasArg = false } = {}) {
+  /** @param {string} source @param {{tabId?:unknown, arg?:unknown, hasArg?:boolean, world?:"main"|"isolated"}} [options] */
+  async evaluate(source, { tabId, arg, hasArg = false, world = "main" } = {}) {
     const id = await this.#resolveTab(tabId);
     await this.attach(id);
     const checked = assertReadOnly(source);
     const serializedArg = arg === undefined ? "undefined" : JSON.stringify(arg);
     const expression = hasArg ? `(${checked})(${serializedArg})` : checked;
-    const value = await this.#evaluateRaw(id, expression, { awaitPromise: true });
+    const value = await this.#evaluateRaw(id, expression, {
+      awaitPromise: true,
+      isolated: world === "isolated",
+    });
     return { tab_id: String(id), value: value ?? null };
   }
 
@@ -3211,12 +4604,32 @@ export class BridgeBrowser {
   }
 
   /**
+   * Resolve the effective AX mode, inheriting the tab's prior snapshot mode when
+   * `explicitMode` is omitted so diff baselines remain intact across tools.
+   * @param {unknown} tabId
+   * @param {string|undefined} explicitMode
+   * @param {"full"|"compact"|"interactive"} [fallback]
+   * @returns {"full"|"compact"|"interactive"}
+   */
+  preferredAxMode(tabId, explicitMode, fallback = "compact") {
+    if (explicitMode === "full" || explicitMode === "compact" || explicitMode === "interactive") {
+      return explicitMode;
+    }
+    const numId = Number(tabId ?? this.activeTabId);
+    const prevMode = Number.isSafeInteger(numId) ? this.lastAxSnapshots.get(numId)?.mode : null;
+    if (prevMode === "full" || prevMode === "compact" || prevMode === "interactive") {
+      return prevMode;
+    }
+    return fallback;
+  }
+
+  /**
    * Execute a pipeline of browser actions in a single round-trip, settling between
    * navigation/click actions and optionally returning the resulting diff/full state/screenshot.
    * @param {Array<Record<string, any>>} steps
    * @param {{tabId?:unknown, returnState?:"diff"|"full"|"screenshot"|"both"|"none", mode?:"full"|"compact"|"interactive", maxLines?:number, stopOnError?:boolean}} [options]
    */
-  async batch(steps, { tabId, returnState = "diff", mode = "full", maxLines = 1_500, stopOnError = true } = {}) {
+  async batch(steps, { tabId, returnState = "diff", mode, maxLines = 1_500, stopOnError = true } = {}) {
     if (!Array.isArray(steps) || steps.length === 0) {
       throw new Error("batch requires a non-empty array of steps");
     }
@@ -3376,8 +4789,8 @@ export class BridgeBrowser {
           case "get_state":
             result = await this.getState(stepTab, {
               screenshot: false,
-              diff: step.mode ? true : true,
-              mode: step.mode ?? mode,
+              diff: true,
+              mode: step.mode ?? this.preferredAxMode(stepTab, mode, "full"),
               maxLines,
             });
             break;
@@ -3410,7 +4823,7 @@ export class BridgeBrowser {
               screenshot: returnState === "screenshot" || returnState === "both",
               diff: returnState === "diff",
               full: returnState === "full" || returnState === "both",
-              mode,
+              mode: this.preferredAxMode(currentTabId, mode, "full"),
               maxLines,
             }).catch(() => null);
           }
@@ -3434,7 +4847,7 @@ export class BridgeBrowser {
           screenshot: wantShot,
           diff: returnState === "diff",
           full: returnState === "full" || returnState === "both",
-          mode,
+          mode: this.preferredAxMode(currentTabId, mode, "full"),
           maxLines,
         }).catch(() => null);
       } else {
@@ -3621,7 +5034,7 @@ export class BridgeBrowser {
       const resolvedObjectId = hitBatch[0]?.object?.objectId ?? null;
       let hit = hitBatch[1];
       let val = hit?.result?.value;
-      if (val && (val.offscreen || val.hitsTarget === false)) {
+      if (val && val.reason !== "hidden" && val.reason !== "detached" && (val.offscreen || val.hitsTarget === false)) {
         await this.#scrollIntoView(tabId, node).catch(() => {});
         const retryBatch = await this.#cdpBatch(tabId, [
           ...(resolvedObjectId && this.supportsCdpBatch
@@ -3653,8 +5066,8 @@ export class BridgeBrowser {
       }
       if (val?.hitsTarget && val.point) {
         point = val.point;
-      } else if (val && val.hitsTarget === false) {
-        throw new Error(`Accessibility element (${node.role} "${node.name}") is covered by <${val.hitTag || "unknown"}> or not hittable`);
+      } else if (val && (val.hitsTarget === false || val.offscreen === true || val.reason === "hidden" || val.reason === "detached")) {
+        throw new Error(`Accessibility element (${node.role} "${node.name}") is ${val.reason || `covered by <${val.hitTag || "unknown"}>`} or not hittable`);
       }
     } catch (error) {
       if (error instanceof Error && error.message.includes("not hittable")) throw error;
@@ -3678,14 +5091,32 @@ export class BridgeBrowser {
     await this.#clickPoint(tabId, point.x, point.y, { clickCount, button, modifiers });
   }
 
-  /** @param {number} tabId @param {number} x @param {number} y @param {{clickCount:number, button:string, modifiers?:number}} options */
-  async #clickPoint(tabId, x, y, { clickCount, button, modifiers = 0 }) {
+  /** @param {number} tabId @param {number} x @param {number} y @param {{clickCount:number, button:string, modifiers?:number, delay?:number}} options */
+  async #clickPoint(tabId, x, y, { clickCount, button, modifiers = 0, delay = 0 }) {
+    await this.#ensureVisibleForInputOrCapture(tabId);
     const common = { x, y, button, clickCount, modifiers };
+    const holdMs = Math.max(0, Number(delay) || 0);
+    const st = this.#tabState(tabId);
+    if (holdMs > 0) {
+      await this.#cdpBatch(tabId, [
+        { method: "Input.dispatchMouseEvent", params: { type: "mouseMoved", ...common, button: "none", buttons: 0, clickCount: 0 } },
+        { method: "Input.dispatchMouseEvent", params: { type: "mousePressed", ...common, buttons: buttonMask(button) } },
+      ]);
+      st.mouse.x = x;
+      st.mouse.y = y;
+      st.mouse.buttons = buttonMask(button);
+      await sleep(holdMs);
+      await this.#cdp(tabId, "Input.dispatchMouseEvent", { type: "mouseReleased", ...common, buttons: 0 });
+      st.mouse.buttons = 0;
+      return;
+    }
     await this.#cdpBatch(tabId, [
       { method: "Input.dispatchMouseEvent", params: { type: "mouseMoved", ...common, button: "none", buttons: 0, clickCount: 0 } },
       { method: "Input.dispatchMouseEvent", params: { type: "mousePressed", ...common, buttons: buttonMask(button) } },
       { method: "Input.dispatchMouseEvent", params: { type: "mouseReleased", ...common, buttons: 0 } },
     ]);
+    st.mouse.x = x;
+    st.mouse.y = y;
   }
 
   /**
@@ -3725,9 +5156,17 @@ export class BridgeBrowser {
         const left = deadline - Date.now();
         if (left <= 0) {
           let hint = "";
-          if (error?.code === "not_found" && !options.frame && this.locatorRuntimeInstalled.has(`${tabId}:main`)) {
+          if ((error?.code === "not_found" || error?.code === "not_visible") && !options.frame && this.locatorRuntimeInstalled.has(`${tabId}:main:root`)) {
+            const contextId = (this.supportsIsolatedWorld || this.supportsAttachFocusAndPage)
+              ? await this.#ensureIsolatedWorld(tabId).catch(() => null)
+              : null;
             const cands = await Promise.race([
-              this.#evaluateRaw(tabId, `(() => globalThis.__buRt?.suggestCandidates?.(${JSON.stringify(selector)}, 4) ?? [])()`).catch(() => []),
+              this.#cdp(tabId, "Runtime.evaluate", {
+                expression: `(() => globalThis.__buRt?.suggestCandidates?.(${JSON.stringify(selector)}, 6) ?? [])()`,
+                ...(Number.isSafeInteger(contextId) ? { contextId } : {}),
+                returnByValue: true,
+                awaitPromise: false,
+              }).then((r) => r?.result?.value ?? []).catch(() => []),
               sleep(250).then(() => []),
             ]);
             if (Array.isArray(cands) && cands.length > 0) {
@@ -3746,11 +5185,12 @@ export class BridgeBrowser {
   }
 
   /**
-   * Execute a locator expression once in the main frame, same-origin iframe chain, or cross-origin frame session.
+   * Execute a locator expression once in the main frame, same-origin iframe chain, same-process
+   * cross-origin frame world, or cross-origin CDP frame session.
    * @param {number} tabId
    * @param {string} selector
    * @param {{frame?:string, crossOriginMutation?:string, crossOriginOptions?:Record<string, any>, mutation?:string, value?:string, select?:unknown, state?:string, inPageWaitMs?:number}} [options]
-   * @returns {Promise<{inCrossOriginFrame:boolean, sessionId?:string, result:any}>}
+   * @returns {Promise<{inCrossOriginFrame:boolean, sessionId?:string, frameId?:string, result:any}>}
    */
   async #runLocatorOnce(tabId, selector, { frame, crossOriginMutation, crossOriginOptions, ...options } = {}) {
     if (!frame) {
@@ -3758,9 +5198,39 @@ export class BridgeBrowser {
     }
     const resolved = await this.#resolveFrameRoute(tabId, frame);
     if (resolved.kind === "same-origin") {
+      try {
+        return {
+          inCrossOriginFrame: false,
+          result: await this.#locator(tabId, selector, { ...options, sameOriginFrames: resolved.selectors }),
+        };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (resolved.frameId && /Iframe is cross-origin or has no accessible document/i.test(msg)) {
+          return {
+            inCrossOriginFrame: true,
+            frameId: resolved.frameId,
+            result: await this.#evaluateLocator(tabId, null, selector, {
+              ...options,
+              ...(crossOriginOptions ?? {}),
+              mutation: crossOriginMutation ?? options.mutation,
+              targetFrameId: resolved.frameId,
+            }),
+          };
+        }
+        throw err;
+      }
+    }
+    if (resolved.kind === "frame-world") {
       return {
-        inCrossOriginFrame: false,
-        result: await this.#locator(tabId, selector, { ...options, sameOriginFrames: resolved.selectors }),
+        inCrossOriginFrame: true,
+        ...(resolved.sessionId ? { sessionId: resolved.sessionId } : {}),
+        frameId: resolved.frameId,
+        result: await this.#evaluateLocator(tabId, resolved.sessionId ?? null, selector, {
+          ...options,
+          ...(crossOriginOptions ?? {}),
+          mutation: crossOriginMutation ?? options.mutation,
+          targetFrameId: resolved.frameId,
+        }),
       };
     }
     return {
@@ -3799,14 +5269,20 @@ export class BridgeBrowser {
     }
   }
 
-  /** @param {number} tabId @param {string|null} sessionId @returns {Promise<boolean>} */
-  async #ensureLocatorRuntime(tabId, sessionId = null) {
-    const cacheKey = `${tabId}:${sessionId ?? "main"}`;
+  /** @param {number} tabId @param {string|null} [sessionId] @param {string|null} [targetFrameId] @returns {Promise<boolean>} */
+  async #ensureLocatorRuntime(tabId, sessionId = null, targetFrameId = null) {
+    const cacheKey = `${tabId}:${sessionId ?? "main"}:${targetFrameId ?? "root"}`;
     if (this.statelessEvalTabs.has(cacheKey)) return false;
     const rev = sessionId ? 0 : this.#tabState(tabId).navRevision;
     if (this.locatorRuntimeInstalled.get(cacheKey) === rev) return true;
+    const contextId = targetFrameId
+      ? await this.#ensureIsolatedWorld(tabId, targetFrameId, sessionId)
+      : (!sessionId && (this.supportsIsolatedWorld || this.supportsAttachFocusAndPage)
+        ? await this.#ensureIsolatedWorld(tabId)
+        : null);
     const response = await this.#cdpTarget(tabId, sessionId, "Runtime.evaluate", {
       expression: locatorRuntimeInstallExpression(),
+      ...(Number.isSafeInteger(contextId) ? { contextId } : {}),
       returnByValue: true,
       awaitPromise: false,
       userGesture: false,
@@ -3832,17 +5308,45 @@ export class BridgeBrowser {
       options.asyncEval ||
       (options.inPageWaitMs ?? 0) > 0 ||
       options.mutation === "fill" ||
-      options.mutation === "clear",
+      options.mutation === "clear" ||
+      options.mutation === "point",
     );
-    const cacheKey = `${tabId}:${sessionId ?? "main"}`;
+    const targetFrameId = options.targetFrameId ?? null;
+    const cacheKey = `${tabId}:${sessionId ?? "main"}:${targetFrameId ?? "root"}`;
+    const worldKey = `${sessionId ?? "main"}:${targetFrameId || "main"}`;
+    const resolveContextId = () => targetFrameId
+      ? this.#ensureIsolatedWorld(tabId, targetFrameId, sessionId)
+      : ((!sessionId && (this.supportsIsolatedWorld || this.supportsAttachFocusAndPage))
+        ? this.#ensureIsolatedWorld(tabId)
+        : Promise.resolve(null));
     const runExpr = async (expression) => {
-      const response = await this.#cdpTarget(tabId, sessionId, "Runtime.evaluate", {
-        expression,
-        returnByValue: true,
-        awaitPromise,
-        userGesture,
-        includeCommandLineAPI: false,
-      });
+      let contextId = await resolveContextId();
+      let response;
+      try {
+        response = await this.#cdpTarget(tabId, sessionId, "Runtime.evaluate", {
+          expression,
+          ...(Number.isSafeInteger(contextId) ? { contextId } : {}),
+          returnByValue: true,
+          awaitPromise,
+          userGesture,
+          includeCommandLineAPI: false,
+        });
+      } catch (err) {
+        if (contextId != null && /Cannot find context with specified id|Execution context was destroyed/i.test(err?.message || "")) {
+          this.#tabState(tabId).isolatedWorlds.delete(worldKey);
+          contextId = await resolveContextId();
+          response = await this.#cdpTarget(tabId, sessionId, "Runtime.evaluate", {
+            expression,
+            ...(Number.isSafeInteger(contextId) ? { contextId } : {}),
+            returnByValue: true,
+            awaitPromise,
+            userGesture,
+            includeCommandLineAPI: false,
+          });
+        } else {
+          throw err;
+        }
+      }
       if (response?.exceptionDetails) {
         const details = response.exceptionDetails;
         throw new Error(details.exception?.description || details.text || "Browser locator failed");
@@ -3850,18 +5354,35 @@ export class BridgeBrowser {
       return response?.result?.value;
     };
 
+    const rev = sessionId ? 0 : this.#tabState(tabId).navRevision;
     let result;
-    if (!this.statelessEvalTabs.has(cacheKey) && await this.#ensureLocatorRuntime(tabId, sessionId)) {
-      result = await runExpr(locatorInvokeExpression(selector, options));
-      if (result && result.__buRtMissing === true) {
-        this.locatorRuntimeInstalled.delete(cacheKey);
-        if (await this.#ensureLocatorRuntime(tabId, sessionId)) {
-          result = await runExpr(locatorInvokeExpression(selector, options));
-        }
-        if (result && result.__buRtMissing === true) {
+    if (!this.statelessEvalTabs.has(cacheKey)) {
+      const invokeExpr = locatorInvokeExpression(selector, options);
+      if (this.info?.type === "cdp-direct" && this.locatorRuntimeInstalled.get(cacheKey) !== rev) {
+        const combinedExpr = awaitPromise
+          ? `(async()=>{${locatorRuntimeInstallExpression()};return await(${invokeExpr});})()`
+          : `(()=>{${locatorRuntimeInstallExpression()};return (${invokeExpr});})()`;
+        result = await runExpr(combinedExpr).catch(() => null);
+        if (result && result.__buRtMissing !== true) {
+          this.locatorRuntimeInstalled.set(cacheKey, rev);
+        } else {
           this.statelessEvalTabs.add(cacheKey);
           result = await runExpr(locatorExpression(selector, options));
         }
+      } else if (await this.#ensureLocatorRuntime(tabId, sessionId, targetFrameId)) {
+        result = await runExpr(invokeExpr);
+        if (result && result.__buRtMissing === true) {
+          this.locatorRuntimeInstalled.delete(cacheKey);
+          if (await this.#ensureLocatorRuntime(tabId, sessionId, targetFrameId)) {
+            result = await runExpr(invokeExpr);
+          }
+          if (result && result.__buRtMissing === true) {
+            this.statelessEvalTabs.add(cacheKey);
+            result = await runExpr(locatorExpression(selector, options));
+          }
+        }
+      } else {
+        result = await runExpr(locatorExpression(selector, options));
       }
     } else {
       result = await runExpr(locatorExpression(selector, options));
@@ -3876,10 +5397,11 @@ export class BridgeBrowser {
   }
 
   /**
-   * Resolve frame path into either same-origin CSS selector chain or cross-origin CDP sessionId, cached per navRevision.
+   * Resolve frame path into same-origin CSS selector chain, same-process cross-origin frame world,
+   * or out-of-process cross-origin CDP sessionId, cached per navRevision.
    * @param {number} tabId
    * @param {string} framePath
-   * @returns {Promise<{kind:"same-origin", selectors:string[]}|{kind:"cross-origin", sessionId:string}>}
+   * @returns {Promise<{kind:"same-origin", selectors:string[], frameId?:string}|{kind:"frame-world", frameId:string, sessionId?:string|null}|{kind:"cross-origin", sessionId:string}>}
    */
   async #resolveFrameRoute(tabId, framePath) {
     const normalizedPath = String(framePath);
@@ -3892,6 +5414,7 @@ export class BridgeBrowser {
     const cached = tabCache.routes.get(normalizedPath);
     if (cached) {
       if (cached.kind === "same-origin") return cached;
+      if (cached.kind === "frame-world" && !cached.sessionId) return cached;
       const frameMap = this.frameSessions.get(tabId);
       if (frameMap) {
         for (const sId of frameMap.values()) {
@@ -3904,30 +5427,101 @@ export class BridgeBrowser {
     const parts = normalizedPath.split(">>").map((part) => part.trim()).filter(Boolean);
     if (parts.length === 0) throw new Error("A frame selector is required");
     await this.#ensureAutoAttach(tabId);
+
+    const urlOrigin = (rawUrl) => {
+      if (typeof rawUrl !== "string" || !rawUrl || rawUrl === "about:blank" || rawUrl.startsWith("about:")) return null;
+      try {
+        const parsed = new URL(rawUrl);
+        return parsed.origin === "null" ? null : parsed.origin;
+      } catch {
+        return null;
+      }
+    };
+
     let sessionId = null;
     let sameOriginOnly = true;
+    let currentDocNodeId = null;
+    let currentOrigin = null;
+    let currentFrameId = null;
+    const resolvedSameOriginParts = [];
+
     for (const part of parts) {
       const exec = (method, params) => sessionId
         ? this.#cdpIn(tabId, sessionId, method, params)
         : this.#cdp(tabId, method, params);
-      if (sessionId === null) {
-        await this.#ensureDomain(tabId, "DOM", "DOM.enable");
-      } else {
-        await exec("DOM.enable", {});
+      if (currentDocNodeId === null) {
+        if (sessionId === null) {
+          await this.#ensureDomain(tabId, "DOM", "DOM.enable");
+        } else {
+          await exec("DOM.enable", {});
+        }
+        const document = await exec("DOM.getDocument", { depth: 0 });
+        currentDocNodeId = document.root.nodeId;
+        currentOrigin = urlOrigin(document?.root?.documentURL);
       }
-      const document = await exec("DOM.getDocument", { depth: 0 });
-      const { nodeId } = await exec("DOM.querySelector", { nodeId: document.root.nodeId, selector: part });
+      let { nodeId } = await exec("DOM.querySelector", { nodeId: currentDocNodeId, selector: part });
+      if (!nodeId) {
+        // Fallback: pierce open Shadow DOM (and any already-traversed same-origin frames) via locator resolver.
+        const evalRes = await exec("Runtime.evaluate", {
+          expression: locatorResolveNodeExpression(part, {
+            sameOriginFrames: sameOriginOnly && resolvedSameOriginParts.length > 0 ? resolvedSameOriginParts : null,
+          }),
+          returnByValue: false,
+          awaitPromise: false,
+        }).catch(() => null);
+        const objectId = evalRes?.result?.objectId;
+        if (objectId) {
+          try {
+            const reqNode = await exec("DOM.requestNode", { objectId }).catch(() => null);
+            if (reqNode?.nodeId) nodeId = reqNode.nodeId;
+          } finally {
+            await exec("Runtime.releaseObject", { objectId }).catch(() => {});
+          }
+        }
+      }
       if (!nodeId) throw new Error(`No iframe matched: ${part}`);
       const described = await exec("DOM.describeNode", { nodeId });
-      if (sameOriginOnly && described?.node?.contentDocument) {
+      if (described?.node?.contentDocument) {
+        const childDoc = described.node.contentDocument;
+        const childFrameId = typeof described.node.frameId === "string" ? described.node.frameId : null;
+        const childOrigin = urlOrigin(childDoc.documentURL);
+        const isCrossOriginSameProcess = Boolean(currentOrigin && childOrigin && childOrigin !== currentOrigin);
+        const attrs = Array.isArray(described.node.attributes) ? described.node.attributes : [];
+        let isSandboxedOpaque = false;
+        for (let i = 0; i + 1 < attrs.length; i += 2) {
+          if (attrs[i] === "sandbox" && !/\ballow-same-origin\b/i.test(String(attrs[i + 1] || ""))) {
+            isSandboxedOpaque = true;
+            break;
+          }
+        }
+        if (sameOriginOnly && !isCrossOriginSameProcess && !isSandboxedOpaque) {
+          resolvedSameOriginParts.push(part);
+          currentDocNodeId = childDoc.nodeId ?? null;
+          currentOrigin = childOrigin ?? currentOrigin;
+          currentFrameId = childFrameId ?? currentFrameId;
+          continue;
+        }
+        sameOriginOnly = false;
+        currentDocNodeId = childDoc.nodeId ?? null;
+        currentOrigin = childOrigin;
+        currentFrameId = childFrameId ?? currentFrameId;
         continue;
       }
       sameOriginOnly = false;
+      resolvedSameOriginParts.length = 0;
+      currentDocNodeId = null;
+      currentOrigin = null;
+      currentFrameId = null;
       const frameId = described?.node?.frameId;
       if (typeof frameId !== "string") throw new Error(`The element matched by ${part} is not a frame`);
       sessionId = await this.#waitForFrameSession(tabId, frameId);
     }
-    const resolved = sameOriginOnly ? { kind: "same-origin", selectors: parts } : { kind: "cross-origin", sessionId };
+
+    const resolved = sameOriginOnly
+      ? { kind: "same-origin", selectors: parts, ...(currentFrameId ? { frameId: currentFrameId } : {}) }
+      : (currentFrameId
+        ? { kind: "frame-world", frameId: currentFrameId, ...(sessionId ? { sessionId } : {}) }
+        : { kind: "cross-origin", sessionId });
     tabCache.routes.set(normalizedPath, resolved);
     return resolved;
   }
@@ -3948,15 +5542,39 @@ export class BridgeBrowser {
     return await this.#evaluateLocator(tabId, sessionId, selector, options);
   }
 
-  /** @param {number} tabId @param {string} expression @param {{awaitPromise?:boolean, userGesture?:boolean}} [options] */
-  async #evaluateRaw(tabId, expression, { awaitPromise = false, userGesture = false } = {}) {
-    const response = await this.#cdp(tabId, "Runtime.evaluate", {
-      expression,
-      returnByValue: true,
-      awaitPromise,
-      userGesture,
-      includeCommandLineAPI: false,
-    });
+  /** @param {number} tabId @param {string} expression @param {{awaitPromise?:boolean, userGesture?:boolean, isolated?:boolean, frameId?:string|null}} [options] */
+  async #evaluateRaw(tabId, expression, { awaitPromise = false, userGesture = false, isolated = false, frameId = null } = {}) {
+    let contextId;
+    if (isolated) {
+      const ctx = await this.#ensureIsolatedWorld(tabId, frameId);
+      if (Number.isSafeInteger(ctx)) contextId = ctx;
+    }
+    let response;
+    try {
+      response = await this.#cdp(tabId, "Runtime.evaluate", {
+        expression,
+        ...(contextId !== undefined ? { contextId } : {}),
+        returnByValue: true,
+        awaitPromise,
+        userGesture,
+        includeCommandLineAPI: false,
+      });
+    } catch (err) {
+      if (contextId !== undefined && /Cannot find context with specified id|Execution context was destroyed/i.test(err?.message || "")) {
+        this.#tabState(tabId).isolatedWorlds.clear();
+        const refreshed = await this.#ensureIsolatedWorld(tabId, frameId);
+        response = await this.#cdp(tabId, "Runtime.evaluate", {
+          expression,
+          ...(Number.isSafeInteger(refreshed) ? { contextId: refreshed } : {}),
+          returnByValue: true,
+          awaitPromise,
+          userGesture,
+          includeCommandLineAPI: false,
+        });
+      } else {
+        throw err;
+      }
+    }
     if (response?.exceptionDetails) {
       const details = response.exceptionDetails;
       throw new Error(details.exception?.description || details.text || "Browser evaluation failed");

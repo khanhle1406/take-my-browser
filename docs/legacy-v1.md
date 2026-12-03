@@ -12,7 +12,7 @@ Bản sao mã nguồn hoàn chỉnh (100% feature-parity) của cơ chế **Brow
 ## 1. Cấu trúc thư mục mã nguồn
 
 ```
-codex-browser-use/
+take-my-browser/
 ├── mcp-server/              # MCP Server cung cấp 19 công cụ Browser Use chuẩn Codex
 │   ├── package.json         # Dependencies (@modelcontextprotocol/sdk, playwright-core, zod)
 │   └── src/
@@ -57,7 +57,7 @@ codex-browser-use/
                                         | (MCP stdio protocol)
                                         v
 +----------------------------------------------------------------------------------+
-|                    Layer 1: codex-browser-use MCP Server                         |
+|                    Layer 1: take-my-browser MCP Server                         |
 |  - 19 MCP Tools (Navigation, AX Tree, Coordinate Click, Evaluate, Playwright)   |
 |  - Auto Type Coercion (z.union: string | number)                                 |
 +----------------------------------------------------------------------------------+
@@ -118,7 +118,7 @@ codex-browser-use/
 ## 4. Đặc điểm nổi bật & Giải pháp kỹ thuật
 
 1. **Không xung đột với ChatGPT Desktop:**
-   - OpenAI Codex gắn vào socket `/tmp/codex-browser-use/*.sock` và native host `com.openai.codexextension`.
+   - OpenAI Codex gắn vào socket `/tmp/take-my-browser/*.sock` và native host `com.openai.codexextension`.
    - Hệ thống này đăng ký định danh hoàn toàn độc lập: host `com.antigravity.browserhost` và extension `efahhkjnlabijbbnkommfpfjlclkmfgd`. Cả hai chạy song song trên cùng một trình duyệt Chrome mà không hề va chạm.
 2. **Hỗ trợ đa agent (Multi-Agent Tab Claiming):**
    - Chrome chỉ cho phép đúng 1 debugger gắn vào 1 tab tại một thời điểm.
@@ -153,10 +153,10 @@ codex-browser-use/
    ```json
    {
      "mcpServers": {
-       "codex-browser-use": {
+       "take-my-browser": {
          "command": "node",
          "args": [
-           "/đường/dẫn/đến/codex-browser-use/mcp-server/src/server.js"
+           "/đường/dẫn/đến/take-my-browser/mcp-server/src/server.js"
          ]
        }
      }

@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://codex-browser-use.vercel.app/sitemap.xml
+Sitemap: https://take-my-browser.vercel.app/sitemap.xml

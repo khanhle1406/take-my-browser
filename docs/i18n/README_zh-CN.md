@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="../../docs/assets/logo.png" alt="codex-browser-use logo" width="96" />
+<img src="../../docs/assets/logo.png" alt="take-my-browser logo" width="96" />
 
-# codex-browser-use
+# take-my-browser
 
 ### 一款超快本地 MCP 工具，让任意 AI 编程助手直接操控你真实的 Chrome 浏览器。
 
@@ -11,13 +11,13 @@
 [English](../../README.md) · [Tiếng Việt](README_vi.md) · **简体中文** · [日本語](README_ja.md) · [한국어](README_ko.md)
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-f4c430?style=flat-square)](../../LICENSE)
-[![Website](https://img.shields.io/badge/Website-codex--browser--use.vercel.app-2563EB?style=flat-square)](https://codex-browser-use.vercel.app)
+[![Website](https://img.shields.io/badge/Website-take--my--browser.vercel.app-2563EB?style=flat-square)](https://take-my-browser.vercel.app)
 [![Node.js](https://img.shields.io/badge/Node.js-26.12.1%2B-339933?style=flat-square&logo=nodedotjs&logoColor=white)](#快速开始)
 [![Version](https://img.shields.io/badge/MCP-v4.8.1%20%7C%2036%20tools-5B8DEF?style=flat-square)](#核心优势)
 [![Extension](https://img.shields.io/badge/Extension-v0.6.4-34D399?style=flat-square)](#快速开始)
-[![GitHub stars](https://img.shields.io/github/stars/khanhle1406/codex-browser-use?style=flat-square)](https://github.com/khanhle1406/codex-browser-use/stargazers)
+[![GitHub stars](https://img.shields.io/github/stars/khanhle1406/take-my-browser?style=flat-square)](https://github.com/khanhle1406/take-my-browser/stargazers)
 
-[官网](https://codex-browser-use.vercel.app) · [快速开始](#快速开始) · [工作原理](#工作原理) · [应用场景](#你可以用它做什么) · [核心优势](#核心优势) · [常见问题](#常见问题-faq) · [技术文档](#文档)
+[官网](https://take-my-browser.vercel.app) · [快速开始](#快速开始) · [工作原理](#工作原理) · [应用场景](#你可以用它做什么) · [核心优势](#核心优势) · [常见问题](#常见问题-faq) · [技术文档](#文档)
 
 <code>node mcp-server/bin/browser-use.js install --client antigravity --write --skill</code>
 
@@ -27,7 +27,7 @@
 
 <br />
 
-<img src="../../docs/assets/banner.png" alt="codex-browser-use — 本地 Chrome MCP 桥接器" width="100%" />
+<img src="../../docs/assets/banner.png" alt="take-my-browser — 本地 Chrome MCP 桥接器" width="100%" />
 
 </div>
 
@@ -45,7 +45,7 @@ OpenAI Codex 优雅地解决了这个问题：直接连接你正在运行的真�
 
 ### 为你的 Agent 安装配置
 
-在仓库根目录运行以下命令（包发布到 npm 后也可直接替换为 `npx -y codex-browser-use ...`）：
+在仓库根目录运行以下命令（包发布到 npm 后也可直接替换为 `npx -y take-my-browser ...`）：
 
 ```sh
 npm --prefix mcp-server ci
@@ -60,14 +60,14 @@ node mcp-server/bin/browser-use.js doctor --json
 
 | 客户端 | MCP 配置文件路径 | Skill 安装目录 | `--skill` 自动安装的规则文件 |
 | --- | --- | --- | --- |
-| `antigravity` | `~/.gemini/config/mcp_config.json` | `~/.gemini/config/skills/codex-browser-use/` | `~/.gemini/config/rules/browser_use.md` |
-| `commandcode` | `~/.commandcode/mcp.json` | `~/.agents/skills/codex-browser-use/` | `~/.agents/rules/browser_use.md` *（推荐 `--profile compact` 或 `auto`）* |
-| `cursor` | `~/.cursor/mcp.json` | `~/.cursor/skills/codex-browser-use/` | `~/.cursor/rules/browser_use.mdc` *（含 Cursor frontmatter）* |
-| `windsurf` | `~/.codeium/windsurf/mcp_config.json` | `~/.codeium/windsurf/skills/codex-browser-use/` | `~/.codeium/windsurf/rules/browser_use.md` |
-| `copilot` | `~/.copilot/mcp-config.json` | `~/.agents/skills/codex-browser-use/` | `~/.agents/rules/browser_use.md` |
-| `claude_code` | `~/.claude.json` | `~/.claude/skills/codex-browser-use/` | *（跳过）* |
-| `codex` | 通过 `config` 输出 TOML | `~/.codex/skills/codex-browser-use/` | *（跳过）* |
-| `opencode` / `generic` | 通过 `config` 输出配置 | `~/.agents/skills/codex-browser-use/` | `~/.agents/rules/browser_use.md` |
+| `antigravity` | `~/.gemini/config/mcp_config.json` | `~/.gemini/config/skills/take-my-browser/` | `~/.gemini/config/rules/browser_use.md` |
+| `commandcode` | `~/.commandcode/mcp.json` | `~/.agents/skills/take-my-browser/` | `~/.agents/rules/browser_use.md` *（推荐 `--profile compact` 或 `auto`）* |
+| `cursor` | `~/.cursor/mcp.json` | `~/.cursor/skills/take-my-browser/` | `~/.cursor/rules/browser_use.mdc` *（含 Cursor frontmatter）* |
+| `windsurf` | `~/.codeium/windsurf/mcp_config.json` | `~/.codeium/windsurf/skills/take-my-browser/` | `~/.codeium/windsurf/rules/browser_use.md` |
+| `copilot` | `~/.copilot/mcp-config.json` | `~/.agents/skills/take-my-browser/` | `~/.agents/rules/browser_use.md` |
+| `claude_code` | `~/.claude.json` | `~/.claude/skills/take-my-browser/` | *（跳过）* |
+| `codex` | 通过 `config` 输出 TOML | `~/.codex/skills/take-my-browser/` | *（跳过）* |
+| `opencode` / `generic` | 通过 `config` 输出配置 | `~/.agents/skills/take-my-browser/` | `~/.agents/rules/browser_use.md` |
 
 对于不支持工具懒加载的非懒加载 CLI 客户端（Codex、Claude Code、Command Code、Copilot、OpenCode），建议传入 `--profile auto`（自动为 CLI 选 `"compact"`、为懒加载 IDE 选 `"full"`）或 `--profile compact` / `BROWSER_USE_TOOL_PROFILE=compact`，仅注册 7 个核心工具，固定工具 Schema 体积直接减少 **75.4%**（`7,457` 字节 / 约 `1,865` Token，对比全量 `30,302` 字节 / 约 `7,576` Token）：
 
@@ -155,7 +155,7 @@ Agent 可以在独立命名的彩色 Chrome 标签组（Tab Group）中新建标
 
 ## 核心优势
 
-| 功能特性 | Playwright / 截图类 MCP | Codex 内置 Browser Use | `codex-browser-use` |
+| 功能特性 | Playwright / 截图类 MCP | Codex 内置 Browser Use | `take-my-browser` |
 | --- | :---: | :---: | :---: |
 | 兼容所有 AI 编程工具 | ✅ | ❌ 仅限 Codex | ✅ 任意 MCP 客户端 |
 | 直连真实 Chrome（无需额外浏览器） | ❌ 额外启动沉重浏览器 | ✅ | ✅ |
@@ -165,7 +165,7 @@ Agent 可以在独立命名的彩色 Chrome 标签组（Tab Group）中新建标
 | 命名彩色 Chrome 标签组 | ❌ | ✅ | ✅ |
 | 纯事件驱动高速通信（无轮询） | ❌ 逐步轮询耗时长 | ✅ | ✅ 并发快至 6.83x |
 
-在底层实现上，命令通过本地套接字并行传输并直接监听 Chrome 页面事件而非定时器轮询 —— 让 4 标签页并发速度**提升 6.83x**，完整页面 + iframe + 截图读取**提升约 3x**。自 `v4.6.0`–`v4.8.1` 以来，页面内持久化的定位器缓存运行时（`globalThis.__buRt` v2）把连续 10 次定位调用的传输负载从 `379,520` 字节压缩到 `1,260` 字节（**减少 99.7%**），`compact` 模式 AX 快照体积缩减 **81.7%**（`3,812` -> `699` 字符），`markdown` 正文提取比原始文本减少 **94.1%**（`1,524` -> `90` 字符），`--profile compact` 把固定 MCP 工具 Schema 缩减 **75.4%**。在相同模型（`gpt-6.1-terra`，medium）的真实 Chrome 端到端对比测试中，`codex-browser-use`（`--profile compact`）完成全部 4 项任务**整体快 28.8%**（`55.79s` vs `78.38s`），浏览器实际执行**快 3.80x**（`3.48s` vs `13.21s`），并且总输入 Token **减少 51.9%**（`305,934` vs `636,008`），大幅超越 Codex 内置插件。
+在底层实现上，命令通过本地套接字并行传输并直接监听 Chrome 页面事件而非定时器轮询 —— 让 4 标签页并发速度**提升 6.83x**，完整页面 + iframe + 截图读取**提升约 3x**。自 `v4.6.0`–`v4.8.1` 以来，页面内持久化的定位器缓存运行时（`globalThis.__buRt` v2）把连续 10 次定位调用的传输负载从 `379,520` 字节压缩到 `1,260` 字节（**减少 99.7%**），`compact` 模式 AX 快照体积缩减 **81.7%**（`3,812` -> `699` 字符），`markdown` 正文提取比原始文本减少 **94.1%**（`1,524` -> `90` 字符），`--profile compact` 把固定 MCP 工具 Schema 缩减 **75.4%**。在相同模型（`gpt-6.1-terra`，medium）的真实 Chrome 端到端对比测试中，`take-my-browser`（`--profile compact`）完成全部 4 项任务**整体快 28.8%**（`55.79s` vs `78.38s`），浏览器实际执行**快 3.80x**（`3.48s` vs `13.21s`），并且总输入 Token **减少 51.9%**（`305,934` vs `636,008`），大幅超越 Codex 内置插件。
 
 <details>
 <summary><strong>查看完整 Benchmark 数据并亲自运行复现</strong></summary>
@@ -174,7 +174,7 @@ Agent 可以在独立命名的彩色 Chrome 标签组（Tab Group）中新建标
 
 使用 [agent-benchmark.mjs](../../mcp-server/bench/agent-benchmark.mjs) 对确定性 4 任务 Chrome 门户进行端到端实测（2 页弹窗抓取、Shadow DOM + `contenteditable` 表单提交、截图验证和 Token 审计；双方均获 **100/100** 满分）：
 
-| 指标 | Codex 内置 Chrome 插件（`node_repl:js`） | `codex-browser-use`（`--profile compact`） | 实测提升 |
+| 指标 | Codex 内置 Chrome 插件（`node_repl:js`） | `take-my-browser`（`--profile compact`） | 实测提升 |
 | --- | ---: | ---: | --- |
 | **准确率得分** | `100 / 100` | **`100 / 100`** | 准确度完全一致（`8/8` 弹窗，`1` 次提交） |
 | **端到端总耗时（Wall-Clock）** | `78.38s` (`78,380 ms`) | **`55.79s`** (`55,792 ms`) | **快 28.8%** (`-22.59s`) |
@@ -251,7 +251,7 @@ npm --prefix mcp-server run bench
 <details>
 <summary><strong>为什么不直接用 Playwright MCP？</strong></summary>
 
-Playwright 需要额外安装体积庞大的浏览器二进制文件，每次启动都是没有 Cookie 和登录态的冷环境，且经常在每次动作后回传巨大的 DOM 或整张 PNG。`codex-browser-use` 直接连接你正在运行的 Chrome —— 保留既有 Cookie、登录态与打开中的工作区 —— 提供简短无障碍大纲、命名标签组、本地 `saveFile`/`saveScreenshot` 以及单轮多步脚本执行。
+Playwright 需要额外安装体积庞大的浏览器二进制文件，每次启动都是没有 Cookie 和登录态的冷环境，且经常在每次动作后回传巨大的 DOM 或整张 PNG。`take-my-browser` 直接连接你正在运行的 Chrome —— 保留既有 Cookie、登录态与打开中的工作区 —— 提供简短无障碍大纲、命名标签组、本地 `saveFile`/`saveScreenshot` 以及单轮多步脚本执行。
 
 </details>
 
@@ -291,7 +291,7 @@ node mcp-server/bin/browser-use.js doctor --json
 
 ## 参与贡献
 
-欢迎前往 [khanhle1406/codex-browser-use](https://github.com/khanhle1406/codex-browser-use) 提交 Issue 或 Pull Request。
+欢迎前往 [khanhle1406/take-my-browser](https://github.com/khanhle1406/take-my-browser) 提交 Issue 或 Pull Request。
 
 ## 开源协议
 

@@ -347,7 +347,7 @@ export function ChromeWindow({
 
           {extensionStatus !== "none" && (
             <div className="chrome-extensions-cluster" aria-hidden="true">
-              <span className="chrome-ext-btn chrome-ext-pinned" title="codex-browser-use">
+              <span className="chrome-ext-btn chrome-ext-pinned" title="take-my-browser">
                 <img src="./assets/logo.png" alt="" width={14} height={14} />
                 <span
                   className={`chrome-ext-dot ${

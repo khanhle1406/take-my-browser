@@ -173,10 +173,10 @@ export function FeaturesSection() {
     <section id="features" ref={rootRef} className="section wrap-wide" aria-labelledby="features-title">
       <div className="section-head">
         <h2 id="features-title" data-enter="">
-          Built for real Chrome, not empty clones.
+          Your Chrome. Zero friction.
         </h2>
         <p className="lede" data-enter="" style={{ "--enter-i": 1 } as CSSProperties}>
-          Your browser already has your logins, extensions and open projects ready.
+          Logins, extensions, and local tabs stay right where they are.
         </p>
       </div>
 

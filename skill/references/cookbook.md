@@ -1,4 +1,4 @@
-# codex-browser-use Cookbook (v4.9.0)
+# take-my-browser Cookbook (v5.0.0)
 
 Copy-paste patterns for `browser_run` and `browser_batch`. All local file paths passed to `saveFile`, `readFile`, and `saveScreenshot` must be **absolute paths**; parent directories are created automatically.
 
@@ -279,3 +279,23 @@ await tab.markDeliverable();
 | `evaluate` rejected with mutation/network error | `evaluate(fn, arg)` enforces read-only AST checks | Use `evaluate` only for reading DOM/computed styles/`dataset`/`classList`; perform writes with `.click()`, `.fill()`, or `ax.paste()`. |
 | `saveFile` / `readFile` / `saveScreenshot` rejected | Relative path passed | Always pass an absolute path (e.g. `"/Users/.../out.json"`). |
 | Login / 2FA / CAPTCHA / permission dialog blocks script | Security boundary reached | Call `await tab.markHandoff()` (or `await browser.endTurn({ keep: [{ tab_id: tab.tab_id, mode: "handoff" }] })`), stop automation, and ask the user to sign in manually. |
+
+---
+
+## Recipe 10: v5.0 Superpowers (`sourceLocation`, `labels: true`, `keyEvents`, `world: "isolated"`)
+
+```js
+// Inspect React Fiber / Vue / Svelte component & file/line source of a button
+const src = await page.getByRole("button", { name: "Checkout" }).sourceLocation();
+
+// Type into strict keyboard-driven autocomplete widgets (dispatches real keyDown/keyUp)
+await page.getByLabel("City").focus();
+await page.type("Tokyo", { keyEvents: true });
+
+// Capture screenshot with temporary Set-of-Mark numbered badges
+await page.saveScreenshot("/abs/path/som-view.jpg", { labels: true, emit: true });
+
+// Run page inspection inside an Isolated World without touching window globals
+const meta = await page.evaluate(() => document.title, { world: "isolated" });
+return { src, meta };
+```

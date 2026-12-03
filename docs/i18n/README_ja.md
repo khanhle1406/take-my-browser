@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="../../docs/assets/logo.png" alt="codex-browser-use ロゴ" width="96" />
+<img src="../../docs/assets/logo.png" alt="take-my-browser ロゴ" width="96" />
 
-# codex-browser-use
+# take-my-browser
 
 ### 普段使いのリアルな Chrome をあらゆる AI コーディングエージェントから操れる超高速ローカル MCP。
 
@@ -11,13 +11,13 @@
 [English](../../README.md) · [Tiếng Việt](README_vi.md) · [简体中文](README_zh-CN.md) · **日本語** · [한국어](README_ko.md)
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-f4c430?style=flat-square)](../../LICENSE)
-[![Website](https://img.shields.io/badge/Website-codex--browser--use.vercel.app-2563EB?style=flat-square)](https://codex-browser-use.vercel.app)
+[![Website](https://img.shields.io/badge/Website-take--my--browser.vercel.app-2563EB?style=flat-square)](https://take-my-browser.vercel.app)
 [![Node.js](https://img.shields.io/badge/Node.js-26.12.1%2B-339933?style=flat-square&logo=nodedotjs&logoColor=white)](#クイックスタート)
 [![Version](https://img.shields.io/badge/MCP-v4.8.1%20%7C%2036%20tools-5B8DEF?style=flat-square)](#選ばれる理由)
 [![Extension](https://img.shields.io/badge/Extension-v0.6.4-34D399?style=flat-square)](#クイックスタート)
-[![GitHub stars](https://img.shields.io/github/stars/khanhle1406/codex-browser-use?style=flat-square)](https://github.com/khanhle1406/codex-browser-use/stargazers)
+[![GitHub stars](https://img.shields.io/github/stars/khanhle1406/take-my-browser?style=flat-square)](https://github.com/khanhle1406/take-my-browser/stargazers)
 
-[Webサイト](https://codex-browser-use.vercel.app) · [クイックスタート](#クイックスタート) · [仕組み](#仕組み) · [できること](#できること) · [選ばれる理由](#選ばれる理由) · [FAQ](#faq) · [ドキュメント](#ドキュメント)
+[Webサイト](https://take-my-browser.vercel.app) · [クイックスタート](#クイックスタート) · [仕組み](#仕組み) · [できること](#できること) · [選ばれる理由](#選ばれる理由) · [FAQ](#faq) · [ドキュメント](#ドキュメント)
 
 <code>node mcp-server/bin/browser-use.js install --client antigravity --write --skill</code>
 
@@ -27,7 +27,7 @@
 
 <br />
 
-<img src="../../docs/assets/banner.png" alt="codex-browser-use — ローカル Chrome MCP ブリッジ" width="100%" />
+<img src="../../docs/assets/banner.png" alt="take-my-browser — ローカル Chrome MCP ブリッジ" width="100%" />
 
 </div>
 
@@ -45,7 +45,7 @@ OpenAI Codex はこの課題をエレガントに解決しました。実行中�
 
 ### エージェントをセットアップする
 
-リポジトリのルートディレクトリで以下のコマンドを実行します（npm 公開後は `npx -y codex-browser-use ...` でも実行可能）：
+リポジトリのルートディレクトリで以下のコマンドを実行します（npm 公開後は `npx -y take-my-browser ...` でも実行可能）：
 
 ```sh
 npm --prefix mcp-server ci
@@ -60,14 +60,14 @@ node mcp-server/bin/browser-use.js doctor --json
 
 | クライアント | MCP 設定ファイル | スキル格納先 | `--skill` で導入されるルール |
 | --- | --- | --- | --- |
-| `antigravity` | `~/.gemini/config/mcp_config.json` | `~/.gemini/config/skills/codex-browser-use/` | `~/.gemini/config/rules/browser_use.md` |
-| `commandcode` | `~/.commandcode/mcp.json` | `~/.agents/skills/codex-browser-use/` | `~/.agents/rules/browser_use.md` *(`--profile compact` または `auto` 推奨)* |
-| `cursor` | `~/.cursor/mcp.json` | `~/.cursor/skills/codex-browser-use/` | `~/.cursor/rules/browser_use.mdc` *(Cursor 用 frontmatter 付き)* |
-| `windsurf` | `~/.codeium/windsurf/mcp_config.json` | `~/.codeium/windsurf/skills/codex-browser-use/` | `~/.codeium/windsurf/rules/browser_use.md` |
-| `copilot` | `~/.copilot/mcp-config.json` | `~/.agents/skills/codex-browser-use/` | `~/.agents/rules/browser_use.md` |
-| `claude_code` | `~/.claude.json` | `~/.claude/skills/codex-browser-use/` | *(スキップ)* |
-| `codex` | `config` で TOML を出力 | `~/.codex/skills/codex-browser-use/` | *(スキップ)* |
-| `opencode` / `generic` | `config` で設定を出力 | `~/.agents/skills/codex-browser-use/` | `~/.agents/rules/browser_use.md` |
+| `antigravity` | `~/.gemini/config/mcp_config.json` | `~/.gemini/config/skills/take-my-browser/` | `~/.gemini/config/rules/browser_use.md` |
+| `commandcode` | `~/.commandcode/mcp.json` | `~/.agents/skills/take-my-browser/` | `~/.agents/rules/browser_use.md` *(`--profile compact` または `auto` 推奨)* |
+| `cursor` | `~/.cursor/mcp.json` | `~/.cursor/skills/take-my-browser/` | `~/.cursor/rules/browser_use.mdc` *(Cursor 用 frontmatter 付き)* |
+| `windsurf` | `~/.codeium/windsurf/mcp_config.json` | `~/.codeium/windsurf/skills/take-my-browser/` | `~/.codeium/windsurf/rules/browser_use.md` |
+| `copilot` | `~/.copilot/mcp-config.json` | `~/.agents/skills/take-my-browser/` | `~/.agents/rules/browser_use.md` |
+| `claude_code` | `~/.claude.json` | `~/.claude/skills/take-my-browser/` | *(スキップ)* |
+| `codex` | `config` で TOML を出力 | `~/.codex/skills/take-my-browser/` | *(スキップ)* |
+| `opencode` / `generic` | `config` で設定を出力 | `~/.agents/skills/take-my-browser/` | `~/.agents/rules/browser_use.md` |
 
 ツール遅延読み込み非対応の CLI クライアント（Codex、Claude Code、Command Code、Copilot、OpenCode）では `--profile auto`（CLI には `"compact"`、遅延読み込み IDE には `"full"` を自動選択）または `--profile compact` / `BROWSER_USE_TOOL_PROFILE=compact` を指定してください。コア 7 ツールのみを登録し、固定ツールスキーマ容量を **75.4%** 削減します（`30,302` バイト / 推定 `~7,576` トークン → `7,457` バイト / 推定 `~1,865` トークン）：
 
@@ -155,7 +155,7 @@ and leave the final tab open for me to check.
 
 ## 選ばれる理由
 
-| 機能 | Playwright / スクリーンショット MCP | Codex 内蔵 Browser Use | `codex-browser-use` |
+| 機能 | Playwright / スクリーンショット MCP | Codex 内蔵 Browser Use | `take-my-browser` |
 | --- | :---: | :---: | :---: |
 | あらゆるコーディングエージェントに対応 | ✅ | ❌ Codex 専用 | ✅ 全 MCP エージェント対応 |
 | 実 Chrome を使用（別ブラウザ不要） | ❌ 重い追加ブラウザ | ✅ | ✅ |
@@ -165,7 +165,7 @@ and leave the final tab open for me to check.
 | 名前付き Chrome タブグループ | ❌ | ✅ | ✅ |
 | タイマーポーリング不要の高速ローカル動作 | ❌ ステップ毎の待機が遅い | ✅ | ✅ 並列時最大 6.83x 高速 |
 
-内部構造として、コマンドはローカルソケット越しに並列実行され、タイマーによる定期ポーリングではなく Chrome のページイベントを直接待機します。これにより 4 タブ並列処理は **6.83 倍高速**、ページ + iframe + スクリーンショット一括読み取りは **約 3 倍高速** になりました。`v4.6.0`–`v4.8.1` を通じて、ページ内永続ロケーターキャッシュ（`globalThis.__buRt` v2）は 10 回連続呼び出しのペイロードを `379,520` B から `1,260` B へ **99.7% 削減**、`compact` AX スナップショットは **81.7% 圧縮**（`3,812` → `699` 文字）、`markdown` 抽出は生テキスト比 **94.1% 圧縮**（`1,524` → `90` 文字）、`--profile compact` は MCP スキーマを **75.4% 削減**しています。実 Chrome 環境での同一モデル比較ベンチマーク（`gpt-6.1-terra`, medium）では、`codex-browser-use`（`--profile compact`）が 4 タスクすべてを Codex 内蔵プラグイン比 **28.8% 高速**（`55.79s` vs `78.38s`）、ブラウザ実行時間 **3.80 倍高速**（`3.48s` vs `13.21s`）、総入力トークン **51.9% 削減**（`305,934` vs `636,008`）で完了しました。
+内部構造として、コマンドはローカルソケット越しに並列実行され、タイマーによる定期ポーリングではなく Chrome のページイベントを直接待機します。これにより 4 タブ並列処理は **6.83 倍高速**、ページ + iframe + スクリーンショット一括読み取りは **約 3 倍高速** になりました。`v4.6.0`–`v4.8.1` を通じて、ページ内永続ロケーターキャッシュ（`globalThis.__buRt` v2）は 10 回連続呼び出しのペイロードを `379,520` B から `1,260` B へ **99.7% 削減**、`compact` AX スナップショットは **81.7% 圧縮**（`3,812` → `699` 文字）、`markdown` 抽出は生テキスト比 **94.1% 圧縮**（`1,524` → `90` 文字）、`--profile compact` は MCP スキーマを **75.4% 削減**しています。実 Chrome 環境での同一モデル比較ベンチマーク（`gpt-6.1-terra`, medium）では、`take-my-browser`（`--profile compact`）が 4 タスクすべてを Codex 内蔵プラグイン比 **28.8% 高速**（`55.79s` vs `78.38s`）、ブラウザ実行時間 **3.80 倍高速**（`3.48s` vs `13.21s`）、総入力トークン **51.9% 削減**（`305,934` vs `636,008`）で完了しました。
 
 <details>
 <summary><strong>全ベンチマーク結果を見る &amp; 手元で再現実行する</strong></summary>
@@ -174,7 +174,7 @@ and leave the final tab open for me to check.
 
 決定論的な 4 タスク Chrome ポータル（2 ページにわたるモーダル抽出、Shadow DOM + `contenteditable` フォーム送信、要素スクリーンショット証跡提出、トークン監査 — 両者とも **100/100** 満点）に対し [agent-benchmark.mjs](../../mcp-server/bench/agent-benchmark.mjs) で E2E 計測：
 
-| 評価項目 | Codex 内蔵 Chrome プラグイン（`node_repl:js`） | `codex-browser-use`（`--profile compact`） | 実測改善幅 |
+| 評価項目 | Codex 内蔵 Chrome プラグイン（`node_repl:js`） | `take-my-browser`（`--profile compact`） | 実測改善幅 |
 | --- | ---: | ---: | --- |
 | **正答スコア** | `100 / 100` | **`100 / 100`** | 同等精度（モーダル `8/8`、送信 `1`） |
 | **総実行時間（Wall-Clock）** | `78.38s` (`78,380 ms`) | **`55.79s`** (`55,792 ms`) | **28.8% 高速化** (`-22.59s`) |
@@ -251,7 +251,7 @@ npm --prefix mcp-server run bench
 <details>
 <summary><strong>Playwright MCP ではダメなのですか？</strong></summary>
 
-Playwright は巨大な別ブラウザを導入し、毎回 Cookie もログイン状態もない素の状態で起動するうえ、操作ごとに巨大な DOM やフル PNG を送り込みがちです。`codex-browser-use` は実行中の Chrome に直接つながるため、既存の Cookie・ログイン済みセッション・進行中のタブを保ったまま、短いページ概要・名前付きタブグループ・ローカル `saveFile`/`saveScreenshot`・1 コールスクリプトで動作します。
+Playwright は巨大な別ブラウザを導入し、毎回 Cookie もログイン状態もない素の状態で起動するうえ、操作ごとに巨大な DOM やフル PNG を送り込みがちです。`take-my-browser` は実行中の Chrome に直接つながるため、既存の Cookie・ログイン済みセッション・進行中のタブを保ったまま、短いページ概要・名前付きタブグループ・ローカル `saveFile`/`saveScreenshot`・1 コールスクリプトで動作します。
 
 </details>
 
@@ -291,7 +291,7 @@ node mcp-server/bin/browser-use.js doctor --json
 
 ## コントリビュート
 
-Issue や Pull Request は [khanhle1406/codex-browser-use](https://github.com/khanhle1406/codex-browser-use) までお寄せください。
+Issue や Pull Request は [khanhle1406/take-my-browser](https://github.com/khanhle1406/take-my-browser) までお寄せください。
 
 ## ライセンス
 

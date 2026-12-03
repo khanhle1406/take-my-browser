@@ -21,9 +21,16 @@ const SHARED_DOM_HELPERS = `
     const win = el.ownerDocument?.defaultView || window;
     const style = win.getComputedStyle(el);
     const isCustomControl = el.tagName === "INPUT" && ["checkbox", "radio", "file"].includes((el.getAttribute("type") || "").toLowerCase());
-    if (!style || style.display === "none" || style.visibility === "hidden" || (style.opacity === "0" && !isCustomControl)) return false;
+    const opacity = parseFloat(style?.opacity ?? "1");
+    if (!style || style.display === "none" || style.visibility === "hidden" || (Number.isFinite(opacity) && opacity < 0.05 && !isCustomControl)) return false;
     const rect = el.getBoundingClientRect();
-    return rect.width > 0 && rect.height > 0;
+    if (rect.width <= 0 || rect.height <= 0) return false;
+    if (style.position === "fixed" && !isCustomControl) {
+      const vw = win.innerWidth || 1280;
+      const vh = win.innerHeight || 800;
+      if (rect.right <= 0 || rect.bottom <= 0 || rect.left >= vw || rect.top >= vh) return false;
+    }
+    return true;
   };
 
   const collectShadowRoots = (root) => {
@@ -172,18 +179,20 @@ const SHARED_DOM_HELPERS = `
     return "";
   };
 
+  const stripZw = (s) => String(s || "").replace(/[\\u200B-\\u200D\\uFEFF]/g, "");
+
   const accessibleNameOf = (el) => {
     const aria = el.getAttribute("aria-label");
-    if (aria && aria.trim()) return aria.trim();
+    if (aria && stripZw(aria).trim()) return stripZw(aria).trim();
     const lbl = labelTextFor(el);
-    if (lbl) return lbl;
+    if (lbl && stripZw(lbl).trim()) return stripZw(lbl).trim();
     const tag = el.tagName.toLowerCase();
     if (tag === "input" && ["button", "submit", "reset"].includes((el.type || "").toLowerCase())) {
-      if (el.value) return el.value.trim();
+      if (el.value) return stripZw(el.value).trim();
     }
-    const text = (el.innerText || el.textContent || "").replace(/\\s+/g, " ").trim();
+    const text = stripZw(el.innerText || el.textContent || "").replace(/\\s+/g, " ").trim();
     if (text) return text;
-    return (el.getAttribute("placeholder") || el.getAttribute("title") || el.getAttribute("alt") || el.value || "").trim();
+    return stripZw(el.getAttribute("placeholder") || el.getAttribute("title") || el.getAttribute("alt") || el.value || "").trim();
   };
 
   const elementFromPointDeep = (doc, x, y) => {
@@ -443,7 +452,139 @@ const SHARED_LOCATOR_RESOLVER = `
     spinbutton: 'input[type="number"],[role="spinbutton"]',
   };
 
+  const ANY_INTERACTIVE_SELECTOR = [
+    "button", "a[href]", "summary",
+    'input[type="button"]', 'input[type="submit"]', 'input[type="reset"]', 'input[type="radio"]',
+    '[role="button"]', '[role="link"]', '[role="menuitem"]', '[role="option"]',
+    '[role="tab"]', '[role="radio"]', '[role="gridcell"]', '[role="checkbox"]',
+    '[role="switch"]', '[role="combobox"]', '[tabindex]:not([tabindex="-1"])', '[onclick]'
+  ].join(",");
+
+  const ACTIVE_OVERLAY_SELECTOR = [
+    '[role="dialog"]', '[role="alertdialog"]', '[role="menu"]', '[role="listbox"]',
+    ".MuiDialog-root", ".MuiModal-root", ".MuiPopover-root", ".MuiPopper-root",
+    "[data-radix-popper-content-wrapper]"
+  ].join(",");
+
+  const filterActiveOverlay = (list) => {
+    if (!Array.isArray(list) || list.length <= 1) return list;
+    const inActiveOverlay = list.filter((el) => {
+      const ov = el.closest?.(ACTIVE_OVERLAY_SELECTOR);
+      return Boolean(ov && isVisibleEl(ov));
+    });
+    return inActiveOverlay.length > 0 && inActiveOverlay.length < list.length ? inActiveOverlay : list;
+  };
+
+  const COMPAT_CLICK_ROLES = new Set(["button", "link", "menuitem", "option", "radio", "tab", "gridcell", "switch"]);
+
+  const parseCompatRoleQuery = (rawExpr) => {
+    const trimmed = String(rawExpr || "").trim();
+    if (!trimmed.startsWith("role=") || trimmed.includes(">>")) return null;
+    const roleHead = /^role=([a-zA-Z0-9_-]+)/.exec(trimmed);
+    if (!roleHead) return null;
+    const role = roleHead[1].toLowerCase();
+    if (!COMPAT_CLICK_ROLES.has(role)) return null;
+    let rest = trimmed.slice(roleHead[0].length);
+    const attrs = Object.create(null);
+    while (rest.length > 0) {
+      const m = /^\\[([a-zA-Z0-9_-]+)=("(?:[^"\\\\]|\\\\.)*"|'(?:[^'\\\\]|\\\\.)*'|\\/(?:\\\\.|[^/])+\\/[dgimsuvy]*|[^\\]]+)\\]/.exec(rest);
+      if (!m) return null;
+      const k = m[1];
+      if (k !== "name" && k !== "exact") return null;
+      attrs[k] = m[2];
+      rest = rest.slice(m[0].length);
+    }
+    if (attrs.name === undefined) return null;
+    const nameRegex = parseRegexLiteral(attrs.name);
+    const name = nameRegex ? undefined : unquote(attrs.name);
+    const exact = attrs.exact !== "false";
+    return { role, nameRegex, name, exact };
+  };
+
+  const isCursorPointerInteractive = (el) => {
+    if (!el || el.nodeType !== 1) return false;
+    const tag = el.tagName?.toLowerCase();
+    if (tag === "html" || tag === "body") return false;
+    const win = el.ownerDocument?.defaultView || window;
+    const cs = win.getComputedStyle(el);
+    return Boolean(cs && cs.cursor === "pointer");
+  };
+
+  const extractLooseNameQuery = (rawExpr) => {
+    const steps = splitPipeline(String(rawExpr || ""));
+    if (steps.length === 0) return null;
+    let leaf = steps[steps.length - 1];
+    if (leaf === "first" || leaf === "last" || /^nth=-?\\d+$/.test(leaf)) {
+      leaf = steps.length >= 2 ? steps[steps.length - 2] : "";
+    }
+    if (!leaf) return null;
+    if (leaf.startsWith("any=")) {
+      const m = parseValueMatcher(leaf.slice(4), false);
+      return m.regex || !m.target ? null : { target: m.target, kind: "any", fromAny: true };
+    }
+    if (leaf.startsWith("text=")) {
+      const m = parseValueMatcher(leaf.slice(5), false);
+      return m.regex || m.exact || !m.target ? null : { target: m.target, kind: "text", fromAny: false };
+    }
+    if (leaf.startsWith("role=")) {
+      const m = /^([a-zA-Z0-9_-]+)([\\s\\S]*)$/.exec(leaf.slice(5));
+      if (!m) return null;
+      let rest = m[2];
+      let rawName = null;
+      let exactFlag = null;
+      while (rest.length > 0) {
+        const attr = /^\\[([a-zA-Z0-9_-]+)=("(?:[^"\\\\]|\\\\.)*"|'(?:[^'\\\\]|\\\\.)*'|\\/(?:\\\\.|[^/])+\\/[dgimsuvy]*|[^\\]]+)\\]/.exec(rest);
+        if (!attr) break;
+        if (attr[1] === "name") rawName = attr[2];
+        if (attr[1] === "exact") exactFlag = attr[2];
+        rest = rest.slice(attr[0].length);
+      }
+      if (!rawName || rawName.startsWith("/") || exactFlag !== "false") return null;
+      const target = unquote(rawName);
+      return target ? { target, kind: "role", fromAny: false } : null;
+    }
+    return null;
+  };
+
   const querySingle = (scope, step) => {
+    if (step.startsWith("any=")) {
+      const matcher = parseValueMatcher(step.slice(4), false);
+      const matchesVal = (el) => {
+        const name = accessibleNameOf(el);
+        if (name && matcher.test(name)) return true;
+        const txt = stripZw(el.innerText || el.textContent || "").replace(/\\s+/g, " ").trim();
+        return Boolean(txt && txt.length <= 160 && matcher.test(txt));
+      };
+      const out = [];
+      const seen = new Set();
+      for (const el of querySelectorAllDeep(scope, ANY_INTERACTIVE_SELECTOR)) {
+        if (!seen.has(el) && matchesVal(el)) {
+          seen.add(el);
+          out.push(el);
+        }
+      }
+      const ariaExtra = querySelectorAllDeep(scope, "[aria-label]");
+      for (const el of ariaExtra) {
+        if (!seen.has(el) && matchesVal(el)) {
+          seen.add(el);
+          out.push(el);
+        }
+      }
+      if (out.length === 0) {
+        const pointerLeaves = deepElements(scope).filter((el) => {
+          if (seen.has(el) || !isCursorPointerInteractive(el) || !matchesVal(el)) return false;
+          return !Array.from(el.children || []).some((ch) => isCursorPointerInteractive(ch) && matchesVal(ch));
+        });
+        for (const el of pointerLeaves) {
+          seen.add(el);
+          out.push(el);
+        }
+      }
+      if (out.length > 1) {
+        return out.filter((el) => !out.some((other) => other !== el && typeof el.contains === "function" && el.contains(other)));
+      }
+      return out;
+    }
     if (step.startsWith("text=")) {
       const matcher = parseValueMatcher(step.slice(5), false);
       const { regex, exact, target, targetLower } = matcher;
@@ -573,22 +714,37 @@ const SHARED_LOCATOR_RESOLVER = `
       const matcher = parseValueMatcher(step.slice(6), false);
       return querySelectorAllDeep(scope, "[title]").filter((el) => matcher.test(el.getAttribute("title") || ""));
     }
-    return querySelectorAllDeep(scope, step.startsWith("css=") ? step.slice(4) : step);
+    const rawCss = step.startsWith("css=") ? step.slice(4) : step;
+    const textPseudoMatch = /^(.*?):(has-text|text|text-is)\\(([\\s\\S]*)\\)\\s*$/.exec(rawCss);
+    if (textPseudoMatch) {
+      const baseCss = textPseudoMatch[1].trim() || "*";
+      const mode = textPseudoMatch[2];
+      const rawArg = textPseudoMatch[3].trim();
+      const needleRe = parseRegexLiteral(rawArg);
+      const needle = needleRe ? null : unquote(rawArg).replace(/\\s+/g, " ").trim().toLowerCase();
+      return querySelectorAllDeep(scope, baseCss).filter((el) => {
+        const rawTxt = el.innerText || el.textContent || "";
+        if (needleRe) return needleRe.test(rawTxt);
+        const normTxt = rawTxt.replace(/\\s+/g, " ").trim().toLowerCase();
+        return mode === "text-is" ? normTxt === needle : normTxt.includes(needle);
+      });
+    }
+    return querySelectorAllDeep(scope, rawCss);
   };
 
-  const resolvePipeline = (rootScope, expr) => {
+  const resolvePipeline = (rootScope, expr, preferVisiblePick = false) => {
     const steps = splitPipeline(expr);
     if (steps.length === 0) throw new Error("Empty locator");
     let current = [rootScope];
     let initialized = false;
     for (const step of steps) {
-      if (step === "first") {
-        current = current.length ? [current[0]] : [];
-        initialized = true;
-        continue;
-      }
-      if (step === "last") {
-        current = current.length ? [current[current.length - 1]] : [];
+      if (step === "first" || step === "last") {
+        let pool = current;
+        if (preferVisiblePick && pool.length > 1) {
+          const vis = pool.filter(isVisibleEl);
+          if (vis.length > 0) pool = vis;
+        }
+        current = pool.length ? [pool[step === "first" ? 0 : pool.length - 1]] : [];
         initialized = true;
         continue;
       }
@@ -705,10 +861,33 @@ const SHARED_LOCATOR_RESOLVER = `
   };
 `;
 
-export const LOCATOR_RUNTIME_VERSION = 4;
+export const LOCATOR_RUNTIME_VERSION = 12;
 
 const SHARED_RUNNER_CORE = `
   const isDisabledEl = (el) => !!(el.matches?.(":disabled") || el.getAttribute?.("aria-disabled") === "true");
+  const predictChurnWait = (el) => {
+    const churn = globalThis.__buChurn;
+    if (!churn || !churn.stamps || !el) return null;
+    const now = Date.now();
+    const candidates = [el.parentElement, el.parentElement?.parentElement, el.ownerDocument?.body];
+    for (const anc of candidates) {
+      if (!anc) continue;
+      const list = churn.stamps.get(anc);
+      if (!Array.isArray(list) || list.length < 2) continue;
+      const recent = list.slice(-4);
+      const gaps = [];
+      for (let i = 1; i < recent.length; i++) gaps.push(recent[i] - recent[i - 1]);
+      if (gaps.length < 1) continue;
+      const avg = gaps.reduce((a, b) => a + b, 0) / gaps.length;
+      if (avg < 150 || avg > 2500) continue;
+      if (gaps.length >= 2 && Math.max(...gaps) - Math.min(...gaps) > avg * 0.35) continue;
+      const remaining = avg - (now - recent[recent.length - 1]);
+      if (remaining >= -30 && remaining <= 160) {
+        return { target: anc, waitMs: Math.min(240, Math.max(40, Math.round(remaining + 45))) };
+      }
+    }
+    return null;
+  };
   const cursorPt = (el) => {
     if (!el || typeof el.getBoundingClientRect !== "function") return {};
     const r = el.getBoundingClientRect();
@@ -732,16 +911,25 @@ const SHARED_RUNNER_CORE = `
     return "css=" + tag + (nameAttr ? "[name=" + JSON.stringify(nameAttr) + "]" : "");
   };
 
-  const suggestLocatorCandidates = (raw, limit = 4) => {
+  const suggestLocatorCandidates = (raw, limit = 6) => {
     const rawStr = String(raw || "");
-    const stop = new Set(["role", "name", "css", "text", "exact", "true", "false", "first", "last", "button", "link", "textbox", "testid", "label", "placeholder"]);
-    const words = rawStr.toLowerCase().split(/[^a-z0-9]+/i).filter((w) => w.length >= 2 && !stop.has(w));
+    const leafExpr = rawStr.split(">>").filter((s) => {
+      const t = s.trim();
+      return t && t !== "first" && t !== "last" && !/^nth=/.test(t) && !/^visible=/.test(t);
+    }).pop() || rawStr;
+    const reqRoleMatch = /\\brole=([a-z]+)/i.exec(leafExpr);
+    const reqRole = reqRoleMatch ? reqRoleMatch[1].toLowerCase() : null;
+    const stop = new Set(["role", "name", "css", "text", "has", "exact", "true", "false", "first", "last", "nth", "visible", "button", "link", "textbox", "testid", "label", "placeholder"]);
+    const words = leafExpr.toLowerCase().split(/[^\\p{L}\\p{N}]+/u).filter((w) => w.length >= 2 && !stop.has(w));
+    const fallbackRoles = new Set(["button", "link", "textbox", "combobox", "menuitem", "tab"]);
     let candidates = [];
     try {
       candidates = querySelectorAllDeep(document, INTERACTIVE_SELECTOR);
     } catch (_e) {
       return [];
     }
+    const vw = window.innerWidth || 1280;
+    const vh = window.innerHeight || 800;
     const scored = [];
     const seen = new Set();
     for (const el of candidates) {
@@ -749,15 +937,25 @@ const SHARED_RUNNER_CORE = `
       const role = implicitRoleOf(el);
       const name = accessibleNameOf(el);
       const hay = (role + " " + name + " " + (el.id || "") + " " + (el.getAttribute?.("data-testid") || "") + " " + (el.getAttribute?.("name") || "")).toLowerCase();
-      let score = 0;
+      const rect = el.getBoundingClientRect();
+      const inViewport = rect.bottom > 0 && rect.top < vh && rect.right > 0 && rect.left < vw;
+      let wordScore = 0;
       for (const w of words) {
-        if (hay.includes(w)) score += 3;
+        if (hay.includes(w)) wordScore += 3;
       }
-      if (rawStr.toLowerCase().includes("role=" + role)) score += 1;
-      if (words.length === 0 || score > 0) {
+      const roleMatch = reqRole ? role === reqRole : false;
+      const matchesFallback = inViewport && (roleMatch || (!reqRole && fallbackRoles.has(role)));
+      if (words.length === 0 || wordScore > 0 || matchesFallback) {
         const desc = describeCandidate(el);
         if (!seen.has(desc)) {
           seen.add(desc);
+          let score = wordScore;
+          if (wordScore > 0) {
+            if (roleMatch) score += 2;
+            if (inViewport) score += 1;
+          } else {
+            score = roleMatch ? 1.5 : (inViewport ? 0.5 : 0.1);
+          }
           scored.push({ score, desc });
         }
       }
@@ -774,6 +972,8 @@ const SHARED_RUNNER_CORE = `
     const sameOriginFrames = opts.sameOriginFrames ?? null;
     const crossOriginDirect = Boolean(opts.crossOriginDirect);
     const force = Boolean(opts.force);
+    const preferTrustedInput = Boolean(opts.preferTrustedInput);
+    const skipChurnSync = Boolean(opts.skipChurnSync);
     const attrName = opts.attrName ?? null;
     const hasEvalArg = Boolean(opts.hasEvalArg);
     const __evalArg = opts.evalArg;
@@ -790,9 +990,15 @@ const SHARED_RUNNER_CORE = `
         return fail("Invalid frame locator: " + error.message, "invalid", false);
       }
 
+      const INTERACTIVE_VISIBLE_MUTATIONS = new Set([
+        "point", "click", "hover", "focus", "check", "uncheck",
+        "selectText", "fill", "clear", "select", "scrollTo", "scrollBy", "scrollCollect", "box",
+      ]);
+      const preferVisiblePick = !force && INTERACTIVE_VISIBLE_MUTATIONS.has(mutation) && !String(raw).includes("visible=false");
+
       let nodes;
       try {
-        nodes = resolvePipeline(targetRoot, raw);
+        nodes = resolvePipeline(targetRoot, raw, preferVisiblePick);
       } catch (error) {
         return fail("Invalid locator: " + error.message, "invalid", false);
       }
@@ -834,7 +1040,93 @@ const SHARED_RUNNER_CORE = `
         return fail("Unsupported wait state: " + waitState, "invalid", false);
       }
 
+      if (preferVisiblePick && nodes.length === 0) {
+        const compat = parseCompatRoleQuery(raw);
+        if (compat) {
+          let compatMatches = querySelectorAllDeep(targetRoot, ANY_INTERACTIVE_SELECTOR).filter((el) => {
+            if (!isVisibleEl(el)) return false;
+            const r = implicitRoleOf(el);
+            if (!COMPAT_CLICK_ROLES.has(r) || r === compat.role) return false;
+            const actual = accessibleNameOf(el);
+            if (!actual) return false;
+            return compat.nameRegex
+              ? compat.nameRegex.test(actual)
+              : (compat.exact ? actual === compat.name : actual.toLowerCase().includes(compat.name.toLowerCase()));
+          });
+          compatMatches = filterActiveOverlay(compatMatches);
+          if (compatMatches.length === 1) {
+            nodes = compatMatches;
+          }
+        }
+      }
+
       if (nodes.length === 0) return fail("Locator did not match any element: " + raw, "not_found", true);
+      if (nodes.length > 1 && preferVisiblePick) {
+        const nonShadowInputs = nodes.filter((el) => {
+          if (el.getAttribute?.("aria-hidden") === "true") return false;
+          const t = el.tagName?.toLowerCase();
+          if ((t === "textarea" || t === "input") && el.readOnly && el.tabIndex === -1) return false;
+          return true;
+        });
+        if (nonShadowInputs.length > 0 && nonShadowInputs.length < nodes.length) {
+          nodes = nonShadowInputs;
+        }
+      }
+      if (nodes.length > 1 && !force && ["point", "click", "hover", "focus", "check", "uncheck", "selectText"].includes(mutation)) {
+        const visibleNodes = nodes.filter(isVisibleEl);
+        if (visibleNodes.length > 0 && visibleNodes.length < nodes.length) {
+          nodes = visibleNodes;
+        }
+        if (nodes.length > 1 && (mutation === "point" || mutation === "click" || mutation === "hover")) {
+          const inViewUnobstructed = [];
+          const offscreenOk = [];
+          const vw = window.innerWidth || 1280;
+          const vh = window.innerHeight || 800;
+          for (let i = 0; i < nodes.length; i++) {
+            const candidate = nodes[i];
+            const cs = window.getComputedStyle(candidate);
+            if (Number.parseFloat(cs.opacity) < 0.1) continue;
+            const rect = candidate.getBoundingClientRect();
+            if (rect.left < -500 || rect.top < -500) continue;
+            if (rect.right <= 0 || rect.bottom <= 0 || rect.left >= vw || rect.top >= vh) {
+              offscreenOk.push(candidate);
+              continue;
+            }
+            const cx = Math.min(Math.max(rect.left + rect.width / 2, 0), Math.max(0, vw - 1));
+            const cy = Math.min(Math.max(rect.top + rect.height / 2, 0), Math.max(0, vh - 1));
+            const root = candidate.getRootNode();
+            const doc = (typeof ShadowRoot !== "undefined" && root instanceof ShadowRoot) ? root : (candidate.ownerDocument || document);
+            const hit = elementFromPointDeep(doc, cx, cy);
+            if (hit && (hit === candidate || candidate.contains(hit))) {
+              inViewUnobstructed.push(candidate);
+            }
+          }
+          if (inViewUnobstructed.length > 0 && inViewUnobstructed.length < nodes.length) {
+            nodes = inViewUnobstructed;
+          } else if (inViewUnobstructed.length === 0 && offscreenOk.length > 0 && offscreenOk.length < nodes.length) {
+            nodes = offscreenOk;
+          }
+        }
+        if (nodes.length > 1) {
+          nodes = filterActiveOverlay(nodes);
+        }
+        const looseQuery = extractLooseNameQuery(raw);
+        if (nodes.length > 1 && looseQuery?.target) {
+          const wantNorm = looseQuery.target.replace(/\\s+/g, " ").trim().toLowerCase();
+          const exactMatches = nodes.filter((el) => {
+            const nameNorm = accessibleNameOf(el).replace(/\\s+/g, " ").trim().toLowerCase();
+            if (nameNorm === wantNorm) return true;
+            if (looseQuery.kind === "text" || looseQuery.kind === "any") {
+              const txtNorm = (el.innerText || el.textContent || "").replace(/\\s+/g, " ").trim().toLowerCase();
+              return txtNorm === wantNorm;
+            }
+            return false;
+          });
+          if (exactMatches.length === 1) {
+            nodes = [exactMatches[0]];
+          }
+        }
+      }
       if (nodes.length > 1) {
         const previews = nodes.slice(0, 3).map((el, i) => {
           const tag = el.tagName.toLowerCase();
@@ -878,6 +1170,59 @@ const SHARED_RUNNER_CORE = `
         element.focus();
         return { count: 1, focused: true, ...cursorPt(element) };
       }
+      if (mutation === "selectText") {
+        if (!force && !isVisibleEl(element)) return fail("Locator matched a hidden element: " + raw, "not_visible", true);
+        element.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+        element.focus();
+        const needle = nextValue != null && String(nextValue).length > 0 ? String(nextValue) : null;
+        if (
+          (typeof HTMLInputElement !== "undefined" && element instanceof HTMLInputElement) ||
+          (typeof HTMLTextAreaElement !== "undefined" && element instanceof HTMLTextAreaElement)
+        ) {
+          const textVal = String(element.value ?? "");
+          if (!needle) {
+            if (typeof element.select === "function") element.select();
+            else element.setSelectionRange?.(0, textVal.length);
+            return { count: 1, selected: textVal, ...cursorPt(element) };
+          }
+          const idx = textVal.indexOf(needle);
+          if (idx === -1) return fail("Text not found in element: " + needle, "not_found", true);
+          element.setSelectionRange?.(idx, idx + needle.length);
+          return { count: 1, selected: needle, ...cursorPt(element) };
+        }
+        const doc = element.ownerDocument || document;
+        const win = doc.defaultView || window;
+        const sel = win.getSelection?.();
+        if (!sel) return fail("Selection API unavailable on element document", "invalid", false);
+        const range = doc.createRange();
+        if (!needle) {
+          range.selectNodeContents(element);
+          sel.removeAllRanges();
+          sel.addRange(range);
+          return { count: 1, selected: String(element.textContent ?? ""), ...cursorPt(element) };
+        }
+        const spans = [];
+        let fullText = "";
+        if (typeof doc.createTreeWalker === "function" && typeof NodeFilter !== "undefined") {
+          const tw = doc.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+          for (let cur = tw.nextNode(); cur; cur = tw.nextNode()) {
+            const val = cur.nodeValue || "";
+            spans.push({ node: cur, start: fullText.length, end: fullText.length + val.length });
+            fullText += val;
+          }
+        }
+        const idx = fullText.indexOf(needle);
+        if (idx === -1) return fail("Text not found in element: " + needle, "not_found", true);
+        const targetEnd = idx + needle.length;
+        const startSpan = spans.find((s) => idx >= s.start && idx <= s.end && (idx < s.end || spans.indexOf(s) === spans.length - 1));
+        const endSpan = spans.find((s) => targetEnd >= s.start && targetEnd <= s.end);
+        if (!startSpan || !endSpan) return fail("Could not map text range for: " + needle, "not_found", true);
+        range.setStart(startSpan.node, idx - startSpan.start);
+        range.setEnd(endSpan.node, targetEnd - endSpan.start);
+        sel.removeAllRanges();
+        sel.addRange(range);
+        return { count: 1, selected: needle, ...cursorPt(element) };
+      }
       if (mutation === "scrollIntoView") {
         element.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
         const rect = element.getBoundingClientRect();
@@ -887,6 +1232,129 @@ const SHARED_RUNNER_CORE = `
           box: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
           ...cursorPt(element),
         };
+      }
+      if (mutation === "scrollTo" || mutation === "scrollBy") {
+        if (!force && !isVisibleEl(element)) return fail("Locator matched a hidden element: " + raw, "not_visible", true);
+        const doc = element.ownerDocument || document;
+        const win = doc.defaultView || window;
+        const isRoot = element === doc.documentElement || element === doc.body;
+        const target = (isRoot && doc.scrollingElement) ? doc.scrollingElement : element;
+        const cfg = (selectSpec && typeof selectSpec === "object") ? selectSpec : {};
+        const prevTop = target ? (target.scrollTop || 0) : (win?.scrollY || 0);
+        const prevLeft = target ? (target.scrollLeft || 0) : (win?.scrollX || 0);
+        const nextTop = mutation === "scrollTo"
+          ? (Number.isFinite(cfg.top) ? cfg.top : prevTop)
+          : (Number.isFinite(cfg.deltaY) ? prevTop + cfg.deltaY : prevTop);
+        const nextLeft = mutation === "scrollTo"
+          ? (Number.isFinite(cfg.left) ? cfg.left : prevLeft)
+          : (Number.isFinite(cfg.deltaX) ? prevLeft + cfg.deltaX : prevLeft);
+        if (isRoot && typeof win?.scrollTo === "function") {
+          win.scrollTo({ top: nextTop, left: nextLeft, behavior: "instant" });
+        }
+        if (target) {
+          if (Number.isFinite(cfg.top) || Number.isFinite(cfg.deltaY)) target.scrollTop = nextTop;
+          if (Number.isFinite(cfg.left) || Number.isFinite(cfg.deltaX)) target.scrollLeft = nextLeft;
+        }
+        const curTop = target ? (target.scrollTop || 0) : (win?.scrollY || 0);
+        const curLeft = target ? (target.scrollLeft || 0) : (win?.scrollX || 0);
+        if (!isRoot && (curTop !== prevTop || curLeft !== prevLeft)) {
+          if (typeof Event === "function" && typeof target?.dispatchEvent === "function") {
+            target.dispatchEvent(new Event("scroll", { bubbles: false }));
+          }
+        }
+        const scrollHeight = target?.scrollHeight || 0;
+        const clientHeight = target?.clientHeight || 0;
+        const maxTop = Math.max(0, scrollHeight - clientHeight);
+        return {
+          count: 1,
+          scrollTop: curTop,
+          scrollLeft: curLeft,
+          scrollHeight,
+          clientHeight,
+          maxScrollTop: maxTop,
+          ratio: maxTop > 0 ? Math.min(1, curTop / maxTop) : 1,
+        };
+      }
+      if (mutation === "scrollCollect") {
+        if (!force && !isVisibleEl(element)) return fail("Locator matched a hidden element: " + raw, "not_visible", true);
+        const cfg = (selectSpec && typeof selectSpec === "object") ? selectSpec : {};
+        const stepRatio = Math.min(1, Math.max(0.1, Number.isFinite(cfg.stepRatio) ? cfg.stepRatio : 0.85));
+        const maxSteps = Math.min(2000, Math.max(1, Number.isFinite(cfg.maxSteps) ? Math.floor(cfg.maxSteps) : 400));
+        const maxLines = Math.min(50000, Math.max(10, Number.isFinite(cfg.maxLines) ? Math.floor(cfg.maxLines) : 20000));
+        const waitMs = Math.min(200, Math.max(0, Number.isFinite(cfg.waitMs) ? cfg.waitMs : 4));
+        const itemSelector = typeof cfg.itemSelector === "string" && cfg.itemSelector.trim() ? cfg.itemSelector.trim() : "";
+        return (async () => {
+          const seen = new Set();
+          const lines = [];
+          const norm = (s) => String(s || "").replace(/\\s+/g, " ").trim();
+          const collect = () => {
+            if (lines.length >= maxLines) return;
+            let picked = [];
+            if (itemSelector) {
+              picked = Array.from(element.querySelectorAll(itemSelector));
+            } else {
+              const sem = Array.from(element.querySelectorAll('[role="row"], tr, li'));
+              if (sem.length >= 2) {
+                picked = sem;
+              } else {
+                let c = element;
+                while (c.children?.length === 1) c = c.children[0];
+                if (c.children?.length >= 2) picked = Array.from(c.children);
+              }
+            }
+            if (picked.length > 0) {
+              for (let i = 0; i < picked.length && lines.length < maxLines; i++) {
+                const t = norm(picked[i].innerText ?? picked[i].textContent);
+                if (t && !seen.has(t)) {
+                  seen.add(t);
+                  lines.push(t);
+                }
+              }
+            } else {
+              const rawLines = String(element.innerText ?? element.textContent ?? "").split(/\\r?\\n/);
+              for (let i = 0; i < rawLines.length && lines.length < maxLines; i++) {
+                const t = rawLines[i].trim();
+                if (t && !seen.has(t)) {
+                  seen.add(t);
+                  lines.push(t);
+                }
+              }
+            }
+          };
+          const emitScroll = () => {
+            if (typeof Event === "function" && typeof element.dispatchEvent === "function") {
+              element.dispatchEvent(new Event("scroll", { bubbles: false }));
+            }
+          };
+          const tick = () => (waitMs > 0 ? new Promise((r) => setTimeout(r, waitMs)) : Promise.resolve());
+          element.scrollTop = 0;
+          emitScroll();
+          await tick();
+          collect();
+          let steps = 0;
+          while (steps < maxSteps && lines.length < maxLines) {
+            const ch = element.clientHeight || 0;
+            const maxTop = Math.max(0, (element.scrollHeight || 0) - ch);
+            const curTop = element.scrollTop || 0;
+            if (maxTop <= 0 || curTop >= maxTop - 1) break;
+            const step = Math.max(40, Math.floor(ch * stepRatio));
+            const nextTop = Math.min(maxTop, curTop + step);
+            if (nextTop <= curTop) break;
+            element.scrollTop = nextTop;
+            emitScroll();
+            await tick();
+            collect();
+            steps += 1;
+          }
+          return {
+            count: 1,
+            steps,
+            totalLines: lines.length,
+            lines,
+            scrollHeight: element.scrollHeight || 0,
+            clientHeight: element.clientHeight || 0,
+          };
+        })();
       }
       if (mutation === "check" || mutation === "uncheck") {
         if (!force && !isVisibleEl(element)) return fail("Locator matched a hidden element: " + raw, "not_visible", true);
@@ -961,13 +1429,46 @@ const SHARED_RUNNER_CORE = `
         if (rich && typeof rich.then === "function") return rich.then(donePayload);
         if (rich) return donePayload();
         element.focus();
+        if (mutation === "fill" && preferTrustedInput) {
+          const tag = element.tagName;
+          const inpType = tag === "INPUT" ? (element.getAttribute("type") || "text").toLowerCase() : "";
+          const isPlainTextInput =
+            tag === "TEXTAREA" ||
+            (tag === "INPUT" && ["text", "search", "url", "tel", "password", "email", "number"].includes(inpType));
+          if (isPlainTextInput) {
+            const prevVal = String(element.value ?? "");
+            let selectedAll = false;
+            try {
+              if (typeof element.select === "function") {
+                element.select();
+                selectedAll = true;
+              } else if (typeof element.setSelectionRange === "function") {
+                element.setSelectionRange(0, prevVal.length);
+                selectedAll = true;
+              }
+            } catch (_e) {}
+            if (selectedAll || prevVal.length === 0) {
+              return {
+                count: 1,
+                filled: true,
+                needsTrustedInsert: true,
+                hadValue: prevVal.length > 0,
+                ...cursorPt(element),
+              };
+            }
+          }
+        }
         const descriptor = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(element), "value");
         if (descriptor?.set) descriptor.set.call(element, assigned); else element.value = assigned;
         element.dispatchEvent(typeof InputEvent === "function"
           ? new InputEvent("input", { bubbles: true, composed: true, data: assigned, inputType })
           : new Event("input", { bubbles: true, composed: true }));
         element.dispatchEvent(new Event("change", { bubbles: true }));
-        return { count: 1, ...(mutation === "clear" ? { cleared: true } : { filled: true }), ...cursorPt(element) };
+        const actualVal = (typeof HTMLInputElement !== "undefined" && element instanceof HTMLInputElement) ||
+          (typeof HTMLTextAreaElement !== "undefined" && element instanceof HTMLTextAreaElement)
+          ? String(element.value ?? "")
+          : String(element.textContent ?? "");
+        return { count: 1, ...(mutation === "clear" ? { cleared: true } : { filled: true }), value: actualVal, ...cursorPt(element) };
       }
       if (mutation === "select") {
         if (!(element instanceof HTMLSelectElement)) return fail("Locator did not match a <select> element: " + raw, "invalid", false);
@@ -1028,8 +1529,13 @@ const SHARED_RUNNER_CORE = `
       const dx = Math.max(1, (boxRight - boxLeft) * 0.25);
       const dy = Math.max(1, (boxBottom - boxTop) * 0.25);
 
-      const control = element instanceof HTMLInputElement || element instanceof HTMLButtonElement ||
-        element instanceof HTMLSelectElement || element instanceof HTMLTextAreaElement ? element : null;
+      const control =
+        (typeof HTMLInputElement !== "undefined" && element instanceof HTMLInputElement) ||
+        (typeof HTMLButtonElement !== "undefined" && element instanceof HTMLButtonElement) ||
+        (typeof HTMLSelectElement !== "undefined" && element instanceof HTMLSelectElement) ||
+        (typeof HTMLTextAreaElement !== "undefined" && element instanceof HTMLTextAreaElement)
+          ? element
+          : null;
       const accepted = new Set([element, ...(control?.labels ? Array.from(control.labels) : [])]);
       const rootInteractive = element.closest?.('a,button,input,select,textarea,summary,[role="button"],[role="link"],[role="checkbox"],[role="radio"],[role="switch"],[role="menuitem"],[role="tab"],[role="option"]');
       if (rootInteractive) accepted.add(rootInteractive);
@@ -1059,16 +1565,96 @@ const SHARED_RUNNER_CORE = `
         }
       }
       const firstHitTag = firstHitEl?.tagName?.toLowerCase() ?? null;
+      if (!force && !chosen && firstHitEl) {
+        let isTransientToast = false;
+        let isStickyHeader = false;
+        const win = element.ownerDocument?.defaultView || window;
+        for (let cur = firstHitEl, depth = 0; cur && cur.nodeType === 1 && depth < 6; cur = cur.parentNode || cur.host, depth++) {
+          const r = cur.getAttribute?.("role") || "";
+          const cls = typeof cur.className === "string" ? cur.className : "";
+          const tag = cur.tagName?.toLowerCase() || "";
+          if (
+            r === "alert" || r === "status" || cur.hasAttribute?.("aria-live") ||
+            cls.includes("MuiSnackbar") || cls.includes("Toastify")
+          ) {
+            isTransientToast = true;
+            break;
+          }
+          if (tag === "header" || tag === "nav" || r === "banner") {
+            const st = win.getComputedStyle?.(cur);
+            if (st && (st.position === "fixed" || st.position === "sticky")) {
+              isStickyHeader = true;
+              break;
+            }
+          }
+        }
+        if (isTransientToast || isStickyHeader) {
+          if (typeof element.scrollIntoView === "function") {
+            try { element.scrollIntoView({ block: "center", inline: "center", behavior: "instant" }); } catch (_e) {}
+          }
+          const r2 = element.getBoundingClientRect();
+          const bL = Math.max(0, r2.left), bT = Math.max(0, r2.top), bR = Math.min(vw, r2.right), bB = Math.min(vh, r2.bottom);
+          if (bR > bL && bB > bT) {
+            const dx2 = Math.max(1, (bR - bL) * 0.25), dy2 = Math.max(1, (bB - bT) * 0.25);
+            const pts2 = [
+              { x: (bL + bR) / 2, y: (bT + bB) / 2 },
+              { x: bL + dx2, y: bT + dy2 },
+              { x: bR - dx2, y: bT + dy2 },
+              { x: bL + dx2, y: bB - dy2 },
+              { x: bR - dx2, y: bB - dy2 },
+            ];
+            if (isTransientToast) {
+              pts2.push(
+                { x: Math.min(bR - 1, bL + 3), y: (bT + bB) / 2 },
+                { x: Math.max(bL + 1, bR - 3), y: (bT + bB) / 2 },
+                { x: (bL + bR) / 2, y: Math.min(bB - 1, bT + 3) },
+                { x: (bL + bR) / 2, y: Math.max(bT + 1, bB - 3) },
+              );
+            }
+            firstHitEl = null;
+            for (const pt of pts2) {
+              const hit2 = elementFromPointDeep(doc, pt.x, pt.y);
+              if (firstHitEl === null) firstHitEl = hit2 ?? null;
+              if (hit2 && matchesTarget(hit2)) {
+                chosen = pt;
+                break;
+              }
+            }
+          }
+        }
+      }
       if (!force && !chosen) {
-        const hitTag = firstHitTag || "unknown";
+        const hitTag = firstHitEl?.tagName?.toLowerCase() ?? firstHitTag ?? "unknown";
         const hitId = firstHitEl?.id ? "#" + firstHitEl.id : "";
         const hitCls = typeof firstHitEl?.className === "string" && firstHitEl.className.trim()
           ? "." + firstHitEl.className.trim().split(/\\s+/).slice(0, 2).join(".")
           : "";
         const hitRole = firstHitEl?.getAttribute?.("role") ? "[role=" + firstHitEl.getAttribute("role") + "]" : "";
-        return fail("Locator element is covered by <" + hitTag + hitId + hitCls + hitRole + ">: " + raw, "covered", true);
+        const inModal = Boolean(firstHitEl?.closest?.('[role="dialog"],[role="alertdialog"],[role="menu"],.MuiPickersCalendarHeader-root,.MuiPopover-root,.MuiModal-root'));
+        const hint = inModal ? " (dismiss covering overlay via Escape or close control)" : "";
+        return fail("Locator element is covered by <" + hitTag + hitId + hitCls + hitRole + ">: " + raw + hint, "covered", true);
       }
 
+      if (mutation === "point" && !skipChurnSync) {
+        const churn = predictChurnWait(element);
+        if (churn) {
+          return new Promise((resolve) => {
+            let settled = false;
+            const done = () => {
+              if (settled) return;
+              settled = true;
+              clearTimeout(timer);
+              globalThis.__buChurn?.listeners?.delete(onMut);
+              Promise.resolve().then(() => {
+                resolve(runLocatorAction(raw, { ...opts, inPageWaitMs: 0, skipChurnSync: true }, __userFn));
+              });
+            };
+            const onMut = (target) => { if (target === churn.target) done(); };
+            globalThis.__buChurn?.listeners?.add(onMut);
+            const timer = setTimeout(done, churn.waitMs);
+          });
+        }
+      }
       const pt = chosen || { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
       const sameOriginRect = Array.isArray(sameOriginFrames) && sameOriginFrames.length > 0;
       let offsetX = 0;
@@ -1177,6 +1763,43 @@ export function locatorRuntimeInstallExpression() {
     ${SHARED_DOM_HELPERS}
     ${SHARED_LOCATOR_RESOLVER}
     ${SHARED_RUNNER_CORE}
+    if (typeof MutationObserver === "function" && typeof WeakMap === "function") {
+      try { globalThis.__buChurn?.obs?.disconnect?.(); } catch (_e) {}
+      const rootTarget = document.documentElement || document.body || document;
+      if (rootTarget && typeof rootTarget === "object") {
+        const stamps = new WeakMap();
+        const listeners = new Set();
+        const obs = new MutationObserver((records) => {
+          const now = Date.now();
+          const touched = new Set();
+          for (let i = 0; i < records.length; i++) {
+            const m = records[i];
+            if (m.type === "childList" && m.target && (m.removedNodes?.length > 0 || m.addedNodes?.length > 0)) {
+              touched.add(m.target);
+            }
+          }
+          for (const t of touched) {
+            const arr = stamps.get(t) || [];
+            if (arr.length === 0 || now - arr[arr.length - 1] >= 40) {
+              arr.push(now);
+              if (arr.length > 5) arr.shift();
+              stamps.set(t, arr);
+            }
+            for (const fn of [...listeners]) {
+              try { fn(t); } catch (_e) {}
+            }
+          }
+        });
+        try {
+          obs.observe(rootTarget, { childList: true, subtree: true });
+          Object.defineProperty(globalThis, "__buChurn", {
+            value: { stamps, listeners, obs },
+            configurable: true,
+            writable: true,
+          });
+        } catch (_e) {}
+      }
+    }
     Object.defineProperty(globalThis, "__buRt", {
       value: {
         v: ${LOCATOR_RUNTIME_VERSION},
@@ -1207,6 +1830,7 @@ export function locatorInvokeExpression(selector, options = {}) {
   if (Array.isArray(options.sameOriginFrames) && options.sameOriginFrames.length > 0) compactOpts.sameOriginFrames = options.sameOriginFrames;
   if (options.crossOriginDirect) compactOpts.crossOriginDirect = true;
   if (options.force) compactOpts.force = true;
+  if (options.preferTrustedInput) compactOpts.preferTrustedInput = true;
   if (options.attrName != null) compactOpts.attrName = options.attrName;
   if (options.hasEvalArg) {
     compactOpts.hasEvalArg = true;
@@ -1244,6 +1868,7 @@ export function locatorExpression(selector, options = {}) {
     sameOriginFrames: options.sameOriginFrames ?? null,
     crossOriginDirect: Boolean(options.crossOriginDirect),
     force: Boolean(options.force),
+    preferTrustedInput: Boolean(options.preferTrustedInput),
     attrName: options.attrName ?? null,
     hasEvalArg: Boolean(options.hasEvalArg),
     evalArg: options.hasEvalArg ? (options.evalArg ?? null) : undefined,
@@ -1328,22 +1953,80 @@ export function locatorResolveNodeExpression(selector, { sameOriginFrames = null
 }
 
 /**
+ * Resolve a chain of frame selectors across nested open Shadow DOM roots up to the first
+ * cross-origin boundary (or final frame) and return cumulative top-level viewport offsets.
+ * @param {string[]} selectors
+ * @returns {string}
+ */
+export function frameOffsetExpression(selectors) {
+  return `(() => {
+    const selectors = ${JSON.stringify(Array.isArray(selectors) ? selectors : [])};
+    ${SHARED_DOM_HELPERS}
+    ${SHARED_LOCATOR_RESOLVER}
+    let doc = document;
+    let offsetX = 0;
+    let offsetY = 0;
+    for (let i = 0; i < selectors.length; i++) {
+      const matched = resolvePipeline(doc, selectors[i]);
+      if (matched.length === 0) return { ok: false, error: "Iframe did not match: " + selectors[i] };
+      if (matched.length > 1) return { ok: false, error: "Iframe matched multiple elements: " + selectors[i] };
+      const frameEl = matched[0];
+      if (i === 0 && typeof frameEl.scrollIntoView === "function") {
+        frameEl.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+      }
+      const rect = frameEl.getBoundingClientRect();
+      offsetX += rect.left + (frameEl.clientLeft || 0);
+      offsetY += rect.top + (frameEl.clientTop || 0);
+      if (frameEl.contentDocument && i + 1 < selectors.length) {
+        doc = frameEl.contentDocument;
+      } else {
+        break;
+      }
+    }
+    return {
+      ok: true,
+      x: offsetX,
+      y: offsetY,
+      scrollX: window.scrollX || 0,
+      scrollY: window.scrollY || 0,
+    };
+  })()`;
+}
+
+/**
  * Function declaration for Runtime.callFunctionOn to perform Shadow-DOM-aware
  * hit-testing and viewport-clamped coordinate calculation on a resolved DOM node.
  * @returns {string}
  */
 export function hitTestFunctionDeclaration() {
-  return `function () {
+  return `function (allowScroll) {
+    const canScroll = allowScroll !== false;
     const el = this instanceof Element ? this : this.parentElement;
-    if (!el || !el.isConnected) return { unpositioned: true, reason: "detached" };
-    let rect = el.getClientRects()[0] || el.getBoundingClientRect();
-    if (this instanceof Text) {
+    if (!el || !el.isConnected) return { unpositioned: true, hitsTarget: false, hitTag: "detached", reason: "detached" };
+    const win = el.ownerDocument?.defaultView || window;
+    const style = typeof win.getComputedStyle === "function" ? win.getComputedStyle(el) : null;
+    const isCustomControl = el.tagName === "INPUT" && ["checkbox", "radio", "file"].includes((el.getAttribute?.("type") || "").toLowerCase());
+    const opacity = parseFloat(style?.opacity ?? "1");
+    if (style && (style.display === "none" || style.visibility === "hidden" || (Number.isFinite(opacity) && opacity < 0.05 && !isCustomControl))) {
+      return { hitsTarget: false, hitTag: "hidden", reason: "hidden" };
+    }
+    let rect = el.getClientRects?.()[0] || el.getBoundingClientRect();
+    if (typeof Text !== "undefined" && this instanceof Text) {
       const range = document.createRange();
       range.selectNode(this);
       rect = range.getClientRects()[0] || range.getBoundingClientRect();
     }
-    if (!rect || rect.width <= 0 || rect.height <= 0) return { unpositioned: true, reason: "zero-box" };
-    const win = el.ownerDocument?.defaultView || window;
+    if (!rect || rect.width <= 0 || rect.height <= 0) return { unpositioned: true, hitsTarget: false, hitTag: "zero-box", reason: "zero-box" };
+    if (!isCustomControl && (rect.right <= -2000 || rect.left >= 10000 || rect.bottom <= -2000 || rect.top >= 50000)) {
+      return { offscreen: true, hitsTarget: false, hitTag: "offscreen", reason: "offscreen", width: rect.width, height: rect.height };
+    }
+    if (style?.position === "fixed" && !isCustomControl) {
+      const fvw = win.innerWidth || 1280;
+      const fvh = win.innerHeight || 800;
+      if (rect.right <= 0 || rect.bottom <= 0 || rect.left >= fvw || rect.top >= fvh) {
+        return { offscreen: true, hitsTarget: false, hitTag: "offscreen", reason: "offscreen", width: rect.width, height: rect.height };
+      }
+    }
     const vv = win.visualViewport;
     const ox = vv?.offsetLeft ?? 0;
     const oy = vv?.offsetTop ?? 0;
@@ -1354,6 +2037,9 @@ export function hitTestFunctionDeclaration() {
     let top = Math.max(rect.top, oy);
     let bottom = Math.min(rect.bottom, oy + vh);
     if (right <= left || bottom <= top) {
+      if (!canScroll) {
+        return { hitsTarget: true, scrolledOut: true, width: rect.width, height: rect.height };
+      }
       if (typeof el.scrollIntoView === "function") {
         el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
         const scrolledRect = el.getBoundingClientRect();
@@ -1371,20 +2057,27 @@ export function hitTestFunctionDeclaration() {
         }
       }
       if (right <= left || bottom <= top) {
-        return { offscreen: true, width: rect.width, height: rect.height };
+        return { offscreen: true, hitsTarget: false, hitTag: "offscreen", reason: "offscreen", width: rect.width, height: rect.height };
       }
     }
 
-    const control = el instanceof HTMLInputElement || el instanceof HTMLButtonElement ||
-      el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement ? el : null;
+    const control =
+      (typeof HTMLInputElement !== "undefined" && el instanceof HTMLInputElement) ||
+      (typeof HTMLButtonElement !== "undefined" && el instanceof HTMLButtonElement) ||
+      (typeof HTMLSelectElement !== "undefined" && el instanceof HTMLSelectElement) ||
+      (typeof HTMLTextAreaElement !== "undefined" && el instanceof HTMLTextAreaElement)
+        ? el
+        : null;
     const accepted = new Set([el, ...(control?.labels ? Array.from(control.labels) : [])]);
     const interactiveSel = 'button,a[href],input,select,textarea,[role="button"],[role="checkbox"],[role="combobox"],[role="link"],[role="menuitem"],[role="option"],[role="radio"],[role="switch"],[role="tab"],[role="textbox"]';
-    const rootInteractive = el.closest(interactiveSel);
+    const rootInteractive = el.closest?.(interactiveSel);
     if (rootInteractive) accepted.add(rootInteractive);
 
     const hitAt = (x, y) => {
-      const root = el.getRootNode();
-      let node = root instanceof ShadowRoot ? root.elementFromPoint(x, y) : el.ownerDocument.elementFromPoint(x, y);
+      const root = el.getRootNode?.() ?? el.ownerDocument;
+      let node = typeof ShadowRoot !== "undefined" && root instanceof ShadowRoot
+        ? root.elementFromPoint(x, y)
+        : (el.ownerDocument || document).elementFromPoint(x, y);
       while (node?.shadowRoot) {
         const inner = node.shadowRoot.elementFromPoint(x, y);
         if (!inner || inner === node) break;
@@ -1516,8 +2209,13 @@ export function smartSetValueFunctionDeclaration() {
       this.focus();
       const descriptor = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(this), "value");
       if (descriptor?.set) descriptor.set.call(this, val); else this.value = val;
-      emit();
-      return resultStatus("done");
+      try {
+        this.dispatchEvent(new InputEvent("input", { bubbles: true, composed: true, data: val, inputType: "insertText" }));
+      } catch {
+        this.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+      }
+      this.dispatchEvent(new Event("change", { bubbles: true }));
+      return Object.assign(resultStatus("done"), { value: String(this.value ?? "") });
     }
 
     if (role === "tab") {

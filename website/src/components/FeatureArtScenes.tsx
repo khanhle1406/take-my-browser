@@ -1,16 +1,42 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Check, CheckCircle, CursorClick, HandPalm, ShieldCheck, TrendUp } from "@phosphor-icons/react";
 import { notifyManualIsolationPick, useCursorChoreography } from "../lib/cursorDirector";
+import { useActiveCursorPoint } from "../lib/useCursorAnchors";
+import { useInViewport } from "../lib/useInViewport";
 import { AgentCursor } from "./AgentCursor";
 import { ChromeWindow } from "./ChromeWindow";
 
+const FEAT1_STEPS = ["idle", "profile", "deploy"] as const;
+const FEAT2_STEPS = ["step1", "export", "saved"] as const;
+
 export function RealChromeFeatureArt() {
   const { enabled: roaming, feat1Step } = useCursorChoreography();
-  const profileHit = roaming && feat1Step === "profile";
-  const deployHit = roaming && feat1Step === "deploy";
+  const { ref, isIntersecting } = useInViewport<HTMLDivElement>(0.2);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const [autoStep, setAutoStep] = useState<(typeof FEAT1_STEPS)[number]>("idle");
+
+  useEffect(() => {
+    if (roaming || !isIntersecting) return undefined;
+    const timer = window.setInterval(() => {
+      setAutoStep((prev) => FEAT1_STEPS[(FEAT1_STEPS.indexOf(prev) + 1) % FEAT1_STEPS.length]);
+    }, 2200);
+    return () => window.clearInterval(timer);
+  }, [roaming, isIntersecting]);
+
+  const activeStep = roaming ? feat1Step : autoStep;
+  const profileHit = activeStep === "profile";
+  const deployHit = activeStep === "deploy";
+  const feat1Point = useActiveCursorPoint(
+    stageRef,
+    profileHit ? '[data-demo-target="feat1-email"]' : '[data-cursor-target="feat1-deploy"]',
+    0.5,
+    0.5,
+    [activeStep, isIntersecting],
+    !roaming
+  );
 
   return (
-    <div className="feat-float">
+    <div ref={ref} className="feat-float" data-demo-paused={!isIntersecting ? "true" : undefined}>
       <ChromeWindow
         variant="dark"
         compact
@@ -37,6 +63,7 @@ export function RealChromeFeatureArt() {
         url={{ protocol: "http://", host: "localhost:3000", path: "/deployments" }}
       >
         <div
+          ref={stageRef}
           data-step-hit={profileHit || deployHit ? "true" : undefined}
           className="p-3.5 sm:p-4 bg-[#14171f] text-white relative overflow-hidden flex flex-col justify-between gap-2.5 flex-1"
         >
@@ -50,6 +77,7 @@ export function RealChromeFeatureArt() {
               </span>
             </div>
             <span
+              data-demo-target="feat1-email"
               className={`mono text-[10px] px-2 py-0.5 rounded-full transition-colors duration-200 ${
                 profileHit
                   ? "bg-[#1a73e8]/25 text-[#8ab4f8] border border-[#8ab4f8]/45"
@@ -97,9 +125,16 @@ export function RealChromeFeatureArt() {
             <div className="cbu-deploy-track" aria-hidden="true">
               <span className="cbu-deploy-bar" style={{ width: deployHit ? "100%" : "18%" }} />
             </div>
-
-            {!roaming && <AgentCursor className="cbu-cursor-feat-1" label="" showRipple={false} />}
           </div>
+
+          {!roaming && feat1Point && (
+            <AgentCursor
+              className="cbu-cursor-feat-1"
+              label=""
+              showRipple
+              style={{ left: `${feat1Point.x}px`, top: `${feat1Point.y}px` }}
+            />
+          )}
 
           <div className="pt-2 border-t border-white/10 flex items-center justify-between text-[10.5px] text-white/55">
             <span>React DevTools &amp; cookies active</span>
@@ -115,31 +150,43 @@ export function RealChromeFeatureArt() {
 
 export function OneRunFeatureArt() {
   const { enabled: roaming, feat2Step } = useCursorChoreography();
-  const step1Hit = roaming && (feat2Step === "step1" || feat2Step === "export" || feat2Step === "saved");
-  const exportHit = roaming && feat2Step === "export";
-  const savedHit = roaming && feat2Step === "saved";
+  const { ref, isIntersecting } = useInViewport<HTMLDivElement>(0.2);
+  const [autoStep, setAutoStep] = useState<(typeof FEAT2_STEPS)[number]>("step1");
+
+  useEffect(() => {
+    if (roaming || !isIntersecting) return undefined;
+    const timer = window.setInterval(() => {
+      setAutoStep((prev) => FEAT2_STEPS[(FEAT2_STEPS.indexOf(prev) + 1) % FEAT2_STEPS.length]);
+    }, 2000);
+    return () => window.clearInterval(timer);
+  }, [roaming, isIntersecting]);
+
+  const activeStep = roaming ? feat2Step : autoStep;
+  const step1Hit = activeStep === "step1" || activeStep === "export" || activeStep === "saved";
+  const exportHit = activeStep === "export";
+  const savedHit = activeStep === "saved";
 
   const lines = [
     {
       step: "1",
       text: "Open /invoices",
-      badge: !roaming || step1Hit ? "Done" : "Next",
-      active: roaming && feat2Step === "step1",
-      done: !roaming || step1Hit,
+      badge: step1Hit ? "Done" : "Next",
+      active: activeStep === "step1",
+      done: step1Hit,
     },
     {
       step: "2",
       text: "Click Export CSV",
-      badge: savedHit || !roaming ? "Done" : exportHit ? "Running" : "Queued",
-      active: roaming && feat2Step === "export",
-      done: !roaming || savedHit,
+      badge: savedHit ? "Done" : exportHit ? "Running" : "Queued",
+      active: exportHit,
+      done: savedHit,
     },
     {
       step: "3",
       text: "Save orders.json",
-      badge: savedHit || !roaming ? "Saved" : "Queued",
-      active: roaming && feat2Step === "saved",
-      done: !roaming || savedHit,
+      badge: savedHit ? "Saved" : "Queued",
+      active: savedHit,
+      done: savedHit,
     },
   ];
 
@@ -149,7 +196,7 @@ export function OneRunFeatureArt() {
   ];
 
   return (
-    <div className="feat-float">
+    <div ref={ref} className="feat-float" data-demo-paused={!isIntersecting ? "true" : undefined}>
       <ChromeWindow
         variant="light"
         compact
@@ -332,14 +379,13 @@ const ISOLATION_STATES: Array<{
 
 export function TabIsolationSimulator() {
   const { enabled: roaming, isolationStep } = useCursorChoreography();
+  const { ref, isIntersecting } = useInViewport<HTMLDivElement>(0.2);
+  const isoViewportRef = useRef<HTMLDivElement>(null);
   const [selectedId, setSelectedId] = useState<IsolationStateId>("working");
   const [userPicked, setUserPicked] = useState(false);
 
   useEffect(() => {
-    if (roaming || userPicked) return undefined;
-    if (typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      return undefined;
-    }
+    if (roaming || userPicked || !isIntersecting) return undefined;
 
     const idList: IsolationStateId[] = ["working", "deliverable", "handoff"];
     const timer = window.setInterval(() => {
@@ -350,10 +396,18 @@ export function TabIsolationSimulator() {
     }, 4200);
 
     return () => window.clearInterval(timer);
-  }, [roaming, userPicked]);
+  }, [roaming, userPicked, isIntersecting]);
 
   const effectiveId: IsolationStateId = roaming && !userPicked ? isolationStep : selectedId;
   const current = ISOLATION_STATES.find((s) => s.id === effectiveId) ?? ISOLATION_STATES[0];
+  const isoPoint = useActiveCursorPoint(
+    isoViewportRef,
+    current.id === "working" ? '[data-demo-target="iso-run-checkout"]' : null,
+    0.5,
+    0.5,
+    [current.id, isIntersecting],
+    !roaming && current.id === "working"
+  );
 
   const renderSwitcherPills = (attachTargets: boolean) => (
     <div
@@ -394,7 +448,11 @@ export function TabIsolationSimulator() {
   ];
 
   return (
-    <div className="relative rounded-[20px] overflow-hidden">
+    <div
+      ref={ref}
+      className="relative rounded-[20px] overflow-hidden"
+      data-demo-paused={!isIntersecting ? "true" : undefined}
+    >
       {/* Calm parking spot in outer corner when cursor backs away from 2FA login prompt */}
       <span
         data-cursor-target="iso-retreat"
@@ -478,6 +536,7 @@ export function TabIsolationSimulator() {
 
           {/* Real Production Page Viewport */}
           <div
+            ref={isoViewportRef}
             data-cursor-target="iso-viewport"
             data-cursor-anchor="0.82,0.58"
             className="md:col-span-8 rounded-xl bg-white text-[#0b1220] p-4 sm:p-5 relative overflow-hidden shadow-lg flex flex-col justify-between gap-3"
@@ -516,7 +575,10 @@ export function TabIsolationSimulator() {
 
                 <div className="pt-2 border-t border-[#090e1a]/8 flex flex-wrap items-center justify-between gap-2">
                   <span className="text-[11px] text-[#0b1220]/60">Agent testing inside Blue group</span>
-                  <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1a73e8] text-white text-[11.5px] font-semibold">
+                  <span
+                    data-demo-target="iso-run-checkout"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1a73e8] text-white text-[11.5px] font-semibold"
+                  >
                     <CursorClick size={13} weight="bold" aria-hidden="true" />
                     <span>Run test checkout</span>
                   </span>
@@ -615,8 +677,13 @@ export function TabIsolationSimulator() {
               </>
             )}
 
-            {!roaming && current.id === "working" && (
-              <AgentCursor className="cbu-cursor-isolation" label="Agent" showRipple />
+            {!roaming && current.id === "working" && isoPoint && (
+              <AgentCursor
+                className="cbu-cursor-isolation"
+                label="Agent"
+                showRipple
+                style={{ left: `${isoPoint.x}px`, top: `${isoPoint.y}px` }}
+              />
             )}
           </div>
         </div>

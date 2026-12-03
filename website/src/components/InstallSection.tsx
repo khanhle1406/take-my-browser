@@ -40,10 +40,10 @@ export function InstallSection() {
     <section id="install" className="section wrap" aria-labelledby="install-title">
       <div className="section-head">
         <h2 id="install-title" data-enter="">
-          Set up in under a minute.
+          Ready in 30 seconds.
         </h2>
         <p className="lede" data-enter="" style={{ "--enter-i": 1 } as CSSProperties}>
-          Works with Node.js 26+ and Chrome, Edge or Brave. Nothing to pay for and no API keys required.
+          Node.js 22+ · Chrome, Edge, Brave, Firefox, or Safari. Free forever.
         </p>
       </div>
 

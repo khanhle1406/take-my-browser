@@ -3,6 +3,10 @@ node_modules/
 .DS_Store
 .commandcode/
 .agents/
+.playwright-mcp/
+mcp-server/.playwright-mcp/
 mcp-server/.live-*.mjs
+mcp-server/.yt*.mjs
 .vercel/
 website/dist/
+dist/

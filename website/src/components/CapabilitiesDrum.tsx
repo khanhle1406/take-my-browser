@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { Compass } from "@phosphor-icons/react";
 import { gsap } from "gsap";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
 import { CAPABILITIES_DRUM } from "../data/product";
@@ -122,15 +121,11 @@ export function CapabilitiesDrum({ onTuckChange }: CapabilitiesDrumProps) {
   return (
     <section id="capabilities" ref={rootRef} className="drum-scene" aria-labelledby="capabilities-title">
       <div className="wrap section-head">
-        <span className="eyebrow" data-enter="">
-          <Compass size={18} weight="duotone" aria-hidden="true" />
-          <span>Built in</span>
-        </span>
-        <h2 id="capabilities-title" data-enter="" style={{ "--enter-i": 1 } as CSSProperties}>
-          What your agent gets out of the box.
+        <h2 id="capabilities-title" data-enter="">
+          Built for real browsing.
         </h2>
-        <p className="lede" data-enter="" style={{ "--enter-i": 2 } as CSSProperties}>
-          Instead of brittle scripts or empty test browsers, one install gives every coding agent real Chrome control.
+        <p className="lede" data-enter="" style={{ "--enter-i": 1 } as CSSProperties}>
+          No blank clones. No raw HTML dumps.
         </p>
       </div>
 

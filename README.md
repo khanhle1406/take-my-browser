@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="docs/assets/logo.png" alt="codex-browser-use logo" width="96" />
+<img src="docs/assets/logo.png" alt="take-my-browser logo" width="96" />
 
-# codex-browser-use
+# take-my-browser
 
 ### One fast local MCP that gives any coding agent your real Chrome browser.
 
@@ -11,16 +11,16 @@
 **English** · [Tiếng Việt](docs/i18n/README_vi.md) · [简体中文](docs/i18n/README_zh-CN.md) · [日本語](docs/i18n/README_ja.md) · [한국어](docs/i18n/README_ko.md)
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-f4c430?style=flat-square)](LICENSE)
-[![npm](https://img.shields.io/npm/v/codex-browser-use?style=flat-square&color=cb3837)](https://www.npmjs.com/package/codex-browser-use)
-[![Website](https://img.shields.io/badge/Website-codex--browser--use.vercel.app-2563EB?style=flat-square)](https://codex-browser-use.vercel.app)
+[![npm](https://img.shields.io/npm/v/take-my-browser?style=flat-square&color=cb3837)](https://www.npmjs.com/package/take-my-browser)
+[![Website](https://img.shields.io/badge/Website-take--my--browser.vercel.app-2563EB?style=flat-square)](https://take-my-browser.vercel.app)
 [![Node.js](https://img.shields.io/badge/Node.js-22%2B-339933?style=flat-square&logo=nodedotjs&logoColor=white)](#quick-start)
-[![Version](https://img.shields.io/badge/MCP-v4.9.0%20%7C%2036%20tools-5B8DEF?style=flat-square)](#why-its-better)
-[![Extension](https://img.shields.io/badge/Extension-v0.7.0-34D399?style=flat-square)](#quick-start)
-[![GitHub stars](https://img.shields.io/github/stars/khanhle1406/codex-browser-use?style=flat-square)](https://github.com/khanhle1406/codex-browser-use/stargazers)
+[![Version](https://img.shields.io/badge/MCP-v5.0.0%20%7C%2036%20tools-5B8DEF?style=flat-square)](#why-its-better)
+[![Extension](https://img.shields.io/badge/Extension-v0.8.0-34D399?style=flat-square)](#quick-start)
+[![GitHub stars](https://img.shields.io/github/stars/khanhle1406/take-my-browser?style=flat-square)](https://github.com/khanhle1406/take-my-browser/stargazers)
 
-[Website](https://codex-browser-use.vercel.app) · [Quick start](#quick-start) · [How it works](#how-it-works) · [What you can do](#what-you-can-do) · [Why it's better](#why-its-better) · [FAQ](#faq) · [Documentation](#documentation)
+[Website](https://take-my-browser.vercel.app) · [Quick start](#quick-start) · [How it works](#how-it-works) · [What you can do](#what-you-can-do) · [Why it's better](#why-its-better) · [FAQ](#faq) · [Documentation](#documentation)
 
-<code>npx -y codex-browser-use install --client antigravity --write --skill</code>
+<code>npx -y take-my-browser install --client antigravity --write --skill</code>
 
 </div>
 
@@ -28,7 +28,7 @@
 
 <br />
 
-<img src="docs/assets/banner.png" alt="codex-browser-use — Local Chrome MCP Bridge" width="100%" />
+<img src="docs/assets/banner.png" alt="take-my-browser — Local Chrome MCP Bridge" width="100%" />
 
 </div>
 
@@ -42,22 +42,22 @@ Setup takes one command. It installs a small Chrome extension, registers the loc
 
 ## Quick start
 
-You need **Node.js 22 or newer**, npm, and Chrome (or Chromium, Edge, or Brave).
+You need **Node.js 22 or newer**, npm, and any supported browser: Chrome, Edge, Brave, Arc, Opera, Vivaldi, Comet, Dia (via extension or `--connect cdp`), Firefox / Zen / Floorp (via `--connect bidi` or Firefox add-on), or macOS Safari (`--browser safari`).
 
 ### Set up your agent
 
 **Option 1 — 1-command install via npm (fastest):**
 
 ```sh
-# Quick run via npx (or install globally with `npm install -g codex-browser-use` for a permanent binary path)
-npx -y codex-browser-use install --client antigravity --write --skill
-npx -y codex-browser-use doctor --json
+# Quick run via npx (or install globally with `npm install -g take-my-browser` for a permanent binary path)
+npx -y take-my-browser install --client antigravity --write --skill
+npx -y take-my-browser doctor --json
 ```
 
 Install just the Agent Skill (`SKILL.md` + cookbook) into any compatible client via [`skills.sh`](https://skills.sh):
 
 ```sh
-npx skills add https://github.com/khanhle1406/codex-browser-use
+npx skills add https://github.com/khanhle1406/take-my-browser
 ```
 
 **Option 2 — From source (`git clone`):**
@@ -68,21 +68,21 @@ node mcp-server/bin/browser-use.js install --client antigravity --write --skill
 node mcp-server/bin/browser-use.js doctor --json
 ```
 
-`install --skill` copies the Chrome extension (`v0.7.0`), registers the local Chrome Native Messaging host, writes your client's MCP config (saving a `.bak` backup first), installs the full skill bundle (`skill/SKILL.md` + `skill/references/cookbook.md` + `skill/references/tools.md`), and automatically installs the always-on rules file (`rules/browser_use.md`, or `.cursor/rules/browser_use.mdc` for Cursor) when supported (pass `--no-rules` to skip, or `--rules` standalone).
+`install --skill` copies the browser extension (`v0.8.0`), registers the local Chrome & Firefox/Zen Native Messaging host, writes your client's MCP config (saving a `.bak` backup first), installs the full skill bundle (`skill/SKILL.md` + `skill/references/cookbook.md` + `skill/references/tools.md`), and automatically installs the always-on rules file (`rules/browser_use.md`, or `.cursor/rules/browser_use.mdc` for Cursor) when supported (pass `--no-rules` to skip, or `--rules` standalone). Pass `--browser auto|chrome|edge|brave|arc|opera|vivaldi|firefox|zen|safari`, `--connect auto|extension|cdp|bidi|safari`, or `--cdp-url`/`--bidi-url`/`--safari-url` to target any browser directly.
 
 <details>
 <summary><strong>Supported clients &amp; tool profiles (<code>--profile auto | compact | standard | full</code>)</strong></summary>
 
 | Client | MCP Config | Skill Folder | Rules Installed by `--skill` |
 | --- | --- | --- | --- |
-| `antigravity` | `~/.gemini/config/mcp_config.json` | `~/.gemini/config/skills/codex-browser-use/` | `~/.gemini/config/rules/browser_use.md` |
-| `commandcode` | `~/.commandcode/mcp.json` | `~/.agents/skills/codex-browser-use/` | `~/.agents/rules/browser_use.md` *(recommend `--profile compact` or `auto`)* |
-| `cursor` | `~/.cursor/mcp.json` | `~/.cursor/skills/codex-browser-use/` | `~/.cursor/rules/browser_use.mdc` *(with Cursor frontmatter)* |
-| `windsurf` | `~/.codeium/windsurf/mcp_config.json` | `~/.codeium/windsurf/skills/codex-browser-use/` | `~/.codeium/windsurf/rules/browser_use.md` |
-| `copilot` | `~/.copilot/mcp-config.json` | `~/.agents/skills/codex-browser-use/` | `~/.agents/rules/browser_use.md` |
-| `claude_code` | `~/.claude.json` | `~/.claude/skills/codex-browser-use/` | *(skipped)* |
-| `codex` | Print TOML via `config` | `~/.codex/skills/codex-browser-use/` | *(skipped)* |
-| `opencode` / `generic` | Print config via `config` | `~/.agents/skills/codex-browser-use/` | `~/.agents/rules/browser_use.md` |
+| `antigravity` | `~/.gemini/config/mcp_config.json` | `~/.gemini/config/skills/take-my-browser/` | `~/.gemini/config/rules/browser_use.md` |
+| `commandcode` | `~/.commandcode/mcp.json` | `~/.agents/skills/take-my-browser/` | `~/.agents/rules/browser_use.md` *(recommend `--profile compact` or `auto`)* |
+| `cursor` | `~/.cursor/mcp.json` | `~/.cursor/skills/take-my-browser/` | `~/.cursor/rules/browser_use.mdc` *(with Cursor frontmatter)* |
+| `windsurf` | `~/.codeium/windsurf/mcp_config.json` | `~/.codeium/windsurf/skills/take-my-browser/` | `~/.codeium/windsurf/rules/browser_use.md` |
+| `copilot` | `~/.copilot/mcp-config.json` | `~/.agents/skills/take-my-browser/` | `~/.agents/rules/browser_use.md` |
+| `claude_code` | `~/.claude.json` | `~/.claude/skills/take-my-browser/` | *(skipped)* |
+| `codex` | Print TOML via `config` | `~/.codex/skills/take-my-browser/` | *(skipped)* |
+| `opencode` / `generic` | Print config via `config` | `~/.agents/skills/take-my-browser/` | `~/.agents/rules/browser_use.md` |
 
 For non-lazy CLI clients (Codex, Claude Code, Command Code, Copilot, OpenCode), pass `--profile auto` (auto-picks `"compact"` for CLIs and `"full"` for lazy-loading IDEs) or `--profile compact` / `BROWSER_USE_TOOL_PROFILE=compact` to register only the 7 core tools and cut fixed tool schema size by **75.4%** (`7,457` bytes / `~1,865` est. tokens vs `30,302` bytes / `~7,576` est. tokens):
 
@@ -122,7 +122,7 @@ and leave the final tab open for me to check.
 
 ### 1. Everything stays on your computer
 
-Your agent talks to a local MCP server (`v4.8.1`), which sends commands straight into your running Chrome browser through a lightweight extension (`v0.6.4`). There is no cloud service, no Playwright browser download, and no hidden background server.
+Your agent talks to a local MCP server (`v5.0.0`), which connects either through the hardened Portable Browser Bridge extension (`v0.8.0`) or directly via zero-dependency **Direct CDP** (`--autoConnect`), **WebDriver BiDi** (Firefox/Zen/Floorp), or **Safari WebDriver** — enforcing a default CDP storage/cookie firewall, URL exposure protections, Visibility Guard focus emulation, Isolated World execution, UI Framework Source Inspection (React Fiber / Vue 3 / Svelte), and optional Set-of-Mark (`labels: true`) badges. There is no cloud service, no Playwright browser download, and no hidden background server.
 
 <img src="docs/assets/how-it-works-architecture.png" alt="4-layer local flow from AI Agent to MCP Server to Local Bridge to Chrome Tab" width="100%" />
 
@@ -170,7 +170,7 @@ Your agent can open fresh tabs in its own colored Chrome Tab Group (with `target
 
 ## Why it's better
 
-| Feature | Playwright / Screenshot MCPs | Codex Built-in Browser Use | `codex-browser-use` |
+| Feature | Playwright / Screenshot MCPs | Codex Built-in Browser Use | `take-my-browser` |
 | --- | :---: | :---: | :---: |
 | Works with any coding agent | ✅ | ❌ Codex only | ✅ Any MCP agent |
 | Uses your real Chrome (no extra browser) | ❌ Heavy extra browser | ✅ | ✅ |
@@ -180,7 +180,7 @@ Your agent can open fresh tabs in its own colored Chrome Tab Group (with `target
 | Named Chrome Tab Groups | ❌ | ✅ | ✅ |
 | Fast local speed without timer polling | ❌ Slow per-step wait | ✅ | ✅ Up to 6.83x faster in parallel |
 
-Under the hood, commands run in parallel over the local bridge and wait directly on Chrome page events instead of polling on timers — making 4-tab parallel runs **6.83x faster** and full page + iframe + screenshot reads **~3x faster**. Across `v4.6.0`–`v4.8.1`, the persistent in-page locator runtime cache (`globalThis.__buRt` v2) cuts 10 warm locator payloads from `379,520` bytes to `1,260` bytes (**99.7% reduction**), `compact` AX snapshots shrink output by **81.7%** (`3,812` → `699` chars), `markdown` content extraction shrinks raw text by **94.1%** (`1,524` → `90` chars), and `--profile compact` cuts MCP tool schema size by **75.4%**. In a live end-to-end Chrome agent benchmark on the exact same model (`gpt-6.1-terra`, medium), `codex-browser-use` (`--profile compact`) completed the 4-task suite **28.8% faster** (`55.79s` vs `78.38s`) with **3.80x faster** browser execution (`3.48s` vs `13.21s`) and **51.9% fewer total input tokens** (`305,934` vs `636,008`) than Codex's built-in Chrome plugin.
+Under the hood, commands run in parallel over the local bridge and wait directly on Chrome page events instead of polling on timers — making 4-tab parallel runs **6.83x faster** and full page + iframe + screenshot reads **~3x faster**. Across `v4.6.0`–`v4.8.1`, the persistent in-page locator runtime cache (`globalThis.__buRt` v2) cuts 10 warm locator payloads from `379,520` bytes to `1,260` bytes (**99.7% reduction**), `compact` AX snapshots shrink output by **81.7%** (`3,812` → `699` chars), `markdown` content extraction shrinks raw text by **94.1%** (`1,524` → `90` chars), and `--profile compact` cuts MCP tool schema size by **75.4%**. In a live end-to-end Chrome agent benchmark on the exact same model (`gpt-6.1-terra`, medium), `take-my-browser` (`--profile compact`) completed the 4-task suite **28.8% faster** (`55.79s` vs `78.38s`) with **3.80x faster** browser execution (`3.48s` vs `13.21s`) and **51.9% fewer total input tokens** (`305,934` vs `636,008`) than Codex's built-in Chrome plugin.
 
 <details>
 <summary><strong>See full benchmark numbers &amp; run it yourself</strong></summary>
@@ -189,7 +189,7 @@ Under the hood, commands run in parallel over the local bridge and wait directly
 
 Measured end-to-end with [agent-benchmark.mjs](mcp-server/bench/agent-benchmark.mjs) against a deterministic 4-task Chrome portal (2-page modal scraping, Shadow DOM + `contenteditable` form submission, screenshot Proof of Work, and token audit; both scored **100/100**):
 
-| Metric | Codex Built-in Chrome Plugin (`node_repl:js`) | `codex-browser-use v4.8.1` (`--profile compact`) | Verified Gain |
+| Metric | Codex Built-in Chrome Plugin (`node_repl:js`) | `take-my-browser v4.8.1` (`--profile compact`) | Verified Gain |
 | --- | ---: | ---: | --- |
 | **Grade** | `100 / 100` | **`100 / 100`** | Equal accuracy (`8/8` modals, `1` submit) |
 | **Total Wall-Clock** | `78.38s` (`78,380 ms`) | **`55.79s`** (`55,792 ms`) | **28.8% faster** (`-22.59s`) |
@@ -266,7 +266,7 @@ By default, the extension creates isolated tabs for the agent session and leaves
 <details>
 <summary><strong>Why not just use Playwright MCP?</strong></summary>
 
-Playwright installs heavy separate browsers, starts cold with no cookies or logins every time, and often sends large DOM dumps or full PNGs per action. `codex-browser-use` connects straight to your running Chrome — keeping your existing cookies, signed-in sessions, and ongoing work untouched — with short page outlines, named Tab Groups, local `saveFile`/`saveScreenshot`, and 1-call scripts.
+Playwright installs heavy separate browsers, starts cold with no cookies or logins every time, and often sends large DOM dumps or full PNGs per action. `take-my-browser` connects straight to your running Chrome — keeping your existing cookies, signed-in sessions, and ongoing work untouched — with short page outlines, named Tab Groups, local `saveFile`/`saveScreenshot`, and 1-call scripts.
 
 </details>
 
@@ -292,21 +292,26 @@ Run tests, lint, and health checks anytime:
 npm --prefix mcp-server test
 npm --prefix mcp-server run lint
 npm --prefix mcp-server run bench
-npm --prefix mcp-server run bench:agents -- --mode same-model
+npm --prefix mcp-server run bench:arena:engine -- --targets take-my-browser
+npm --prefix mcp-server run bench:arena -- --suite vision --targets take-my-browser,chrome-devtools-mcp,playwright-mcp
+node mcp-server/scripts/build-extensions.mjs
 node mcp-server/bin/browser-use.js doctor --json
 ```
 
-- [Agent Skill Instructions](skill/SKILL.md) — workflow guide and v4.8.1 API reference installed for your coding agent
-- [Workflow Cookbook](skill/references/cookbook.md) — copy-paste recipes for pagination, passive reads, `responseBody()`, and screenshots
+- [Long-Term Vision & North Star](docs/VISION.md) — định hướng dài hạn và 5 trụ cột cốt lõi của dự án
+- [Vision Frontier Benchmark Specification](docs/BENCHMARK_VISION_FRONTIER.md) — bộ đo khách quan vô trùng (`V01`–`V08`), quy tắc chống thiên vị và dữ liệu baseline `v5.0.0`
+- [Agent Skill Instructions](skill/SKILL.md) — workflow guide and v5.0.0 API reference installed for your coding agent
+- [Workflow Cookbook](skill/references/cookbook.md) — copy-paste recipes for pagination, passive reads, `responseBody()`, `sourceLocation()`, and screenshots
 - [Tool Profiles & Inventory](skill/references/tools.md) — `--profile auto|compact|standard|full` comparison and full 36-tool list
 - [Browser Policy Rule](rules/browser_use.md) — always-on safety and token-efficiency rules
+- [Store Privacy & Permissions](docs/store-privacy.md) — Chrome Web Store & Firefox AMO privacy/firewall documentation
 - [Compatibility & Engine Modes](docs/compatibility.md) — standalone setup details
 - [Transport & IPC Notes](docs/transport-investigation.md) — how the local socket and native bridge work
 - [Legacy v1 Notes](docs/legacy-v1.md) — older v1 architecture reference
 
 ## Contributing
 
-Issues and pull requests are welcome at [khanhle1406/codex-browser-use](https://github.com/khanhle1406/codex-browser-use).
+Issues and pull requests are welcome at [khanhle1406/take-my-browser](https://github.com/khanhle1406/take-my-browser).
 
 ## License
 

@@ -37,9 +37,9 @@ test("stableNodePath, isEphemeralPackagePath, and nativeMessagingDirs handle man
   assert.equal(stableNodePath("/home/dev/.volta/tools/image/node/22.12.0/bin/node", has, "/home/dev"), "/home/dev/.volta/bin/node");
   assert.equal(stableNodePath("/tmp/fnm_multishells/12345_0/bin/node", has, "/home/dev"), "/home/dev/.local/share/fnm/aliases/default/bin/node");
 
-  assert.equal(isEphemeralPackagePath("/Users/u/.npm/_npx/ab12/node_modules/codex-browser-use/bin/chrome-native-host.js"), true);
+  assert.equal(isEphemeralPackagePath("/Users/u/.npm/_npx/ab12/node_modules/take-my-browser/bin/chrome-native-host.js"), true);
   assert.equal(isEphemeralPackagePath(path.join(os.tmpdir(), "pkg", "server.js")), true);
-  assert.equal(isEphemeralPackagePath("/opt/homebrew/lib/node_modules/codex-browser-use/src/server.js"), false);
+  assert.equal(isEphemeralPackagePath("/opt/homebrew/lib/node_modules/take-my-browser/src/server.js"), false);
 
   const dirs = nativeMessagingDirs();
   if (process.platform === "darwin") {

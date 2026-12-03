@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from "react";
 import {
   Check,
   CheckCircle,
@@ -11,9 +12,17 @@ import {
   TerminalWindow,
   TrendUp,
 } from "@phosphor-icons/react";
-import { useCursorChoreography } from "../lib/cursorDirector";
+import { useCursorChoreography, type HeroOneCallStep } from "../lib/cursorDirector";
+import { useCursorVarAnchors } from "../lib/useCursorAnchors";
+import { useInViewport } from "../lib/useInViewport";
 import { AgentCursor } from "./AgentCursor";
 import { ChromeWindow } from "./ChromeWindow";
+
+const HERO_CURSOR_TARGETS = {
+  p1: { selector: '[data-demo-target="hero-email-input"]', ax: 0.52, ay: 0.5 },
+  p2: { selector: ".cbu-toggle-track", ax: 0.5, ay: 0.5 },
+  p3: { selector: ".cbu-target-19", ax: 0.5, ay: 0.5 },
+} as const;
 
 interface HeroBrowserSceneProps {
   id: string;
@@ -22,6 +31,9 @@ interface HeroBrowserSceneProps {
 
 function LiveChromeStage({ active }: { active: boolean }) {
   const { enabled: roaming, heroStep } = useCursorChoreography();
+  const { ref, isIntersecting } = useInViewport<HTMLDivElement>(0.15);
+  const liveCardRef = useRef<HTMLDivElement>(null);
+  useCursorVarAnchors(liveCardRef, HERO_CURSOR_TARGETS, [active, isIntersecting], active && !roaming);
   const hit12 = roaming && heroStep === "focus-12";
   const toggleOn = roaming ? heroStep === "toggle-14" || heroStep === "confirm-19" : true;
   const hit14 = roaming && heroStep === "toggle-14";
@@ -38,8 +50,10 @@ function LiveChromeStage({ active }: { active: boolean }) {
 
   return (
     <div
+      ref={ref}
       className={`work-stage ${active && !roaming ? "cbu-anim-on" : ""}`}
       data-roaming-driven={roaming ? "true" : undefined}
+      data-demo-paused={!active || !isIntersecting ? "true" : undefined}
     >
       <ChromeWindow
         variant="light"
@@ -104,7 +118,10 @@ function LiveChromeStage({ active }: { active: boolean }) {
           </aside>
 
           {/* Main Subscription Settings Page */}
-          <div className="hc-card cbu-live-card relative flex-1 min-w-0 p-3.5 sm:p-5 flex flex-col justify-between gap-2.5">
+          <div
+            ref={liveCardRef}
+            className="hc-card cbu-live-card relative flex-1 min-w-0 p-3.5 sm:p-5 flex flex-col justify-between gap-2.5"
+          >
             <div>
               <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-[#090e1a]/8">
                 <div>
@@ -152,7 +169,10 @@ function LiveChromeStage({ active }: { active: boolean }) {
                       </span>
                     )}
                   </div>
-                  <div className="rounded-lg border border-[#090e1a]/12 bg-white px-2.5 py-1.5 text-[12px] font-medium text-[#0b1220] flex items-center justify-between">
+                  <div
+                    data-demo-target="hero-email-input"
+                    className="rounded-lg border border-[#090e1a]/12 bg-white px-2.5 py-1.5 text-[12px] font-medium text-[#0b1220] flex items-center justify-between"
+                  >
                     <span className="truncate flex items-center">
                       <span>billing@kestrel.io</span>
                       {hit12 && <span className="cbu-caret" aria-hidden="true" />}
@@ -290,7 +310,18 @@ function LiveChromeStage({ active }: { active: boolean }) {
 
 function TabGroupsStage({ active }: { active: boolean }) {
   const { enabled: roaming, heroTabPhase } = useCursorChoreography();
-  const isGreen = roaming && heroTabPhase === "green";
+  const { ref, isIntersecting } = useInViewport<HTMLDivElement>(0.15);
+  const [autoGreen, setAutoGreen] = useState(false);
+
+  useEffect(() => {
+    if (roaming || !active || !isIntersecting) return undefined;
+    const timer = window.setInterval(() => {
+      setAutoGreen((prev) => !prev);
+    }, 3400);
+    return () => window.clearInterval(timer);
+  }, [roaming, active, isIntersecting]);
+
+  const isGreen = roaming ? heroTabPhase === "green" : autoGreen;
 
   const orderRows = [
     { id: "#4821", customer: "Halcyon Audio", total: "$1,248.50", status: "Verified" },
@@ -307,7 +338,11 @@ function TabGroupsStage({ active }: { active: boolean }) {
   ];
 
   return (
-    <div className={`work-stage ${active && !roaming ? "cbu-anim-on" : ""}`}>
+    <div
+      ref={ref}
+      className={`work-stage ${active && !roaming ? "cbu-anim-on" : ""}`}
+      data-demo-paused={!active || !isIntersecting ? "true" : undefined}
+    >
       <ChromeWindow
         variant="dark"
         extensionStatus="connected"
@@ -473,6 +508,18 @@ function TabGroupsStage({ active }: { active: boolean }) {
 
 function OneCallStage({ active }: { active: boolean }) {
   const { enabled: roaming, heroOneCallStep } = useCursorChoreography();
+  const { ref, isIntersecting } = useInViewport<HTMLDivElement>(0.15);
+  const [autoStep, setAutoStep] = useState<HeroOneCallStep>(1);
+
+  useEffect(() => {
+    if (roaming || !active || !isIntersecting) return undefined;
+    const timer = window.setInterval(() => {
+      setAutoStep((prev) => ((prev % 4) + 1) as HeroOneCallStep);
+    }, 1450);
+    return () => window.clearInterval(timer);
+  }, [roaming, active, isIntersecting]);
+
+  const currentStep = roaming ? heroOneCallStep : autoStep;
   const fastSteps = [
     { label: "Open app.kestrel.io/orders", dur: "0.3s" },
     { label: 'Click filter "Paid"', dur: "0.2s" },
@@ -480,9 +527,9 @@ function OneCallStage({ active }: { active: boolean }) {
     { label: "Write ./exports/orders.json", dur: "0.1s" },
   ];
 
-  const filterActive = roaming ? heroOneCallStep >= 2 : true;
-  const rowsExtracted = roaming ? heroOneCallStep >= 3 : true;
-  const fileSaved = roaming ? heroOneCallStep >= 4 : true;
+  const filterActive = currentStep >= 2;
+  const rowsExtracted = currentStep >= 3;
+  const fileSaved = currentStep >= 4;
 
   const orders = [
     { id: "#1084", customer: "Halcyon Audio", status: "Paid", amt: "$1,248.50", paid: true },
@@ -492,10 +539,14 @@ function OneCallStage({ active }: { active: boolean }) {
   ];
 
   return (
-    <div className={`work-stage ${active && !roaming ? "cbu-anim-on" : ""}`}>
+    <div
+      ref={ref}
+      className={`work-stage ${active && !roaming ? "cbu-anim-on" : ""}`}
+      data-demo-paused={!active || !isIntersecting ? "true" : undefined}
+    >
       <ChromeWindow
         variant="light"
-        loading={roaming && heroOneCallStep === 3}
+        loading={currentStep === 3}
         extensionStatus="connected"
         profileLabel="M"
         personalTabs={[{ title: "Gmail (4)", icon: "gmail" }]}
@@ -532,8 +583,8 @@ function OneCallStage({ active }: { active: boolean }) {
 
               <div className="space-y-1.5 mt-3">
                 {fastSteps.map((step, i) => {
-                  const isStepActive = roaming && i + 1 === heroOneCallStep;
-                  const isStepDone = !roaming || i + 1 < heroOneCallStep || (i + 1 === 4 && fileSaved);
+                  const isStepActive = i + 1 === currentStep;
+                  const isStepDone = i + 1 < currentStep || (i + 1 === 4 && fileSaved);
                   return (
                     <div
                       key={step.label}
@@ -671,6 +722,7 @@ function OneCallStage({ active }: { active: boolean }) {
 }
 
 function LocalBridgeStage({ active }: { active: boolean }) {
+  const { ref, isIntersecting } = useInViewport<HTMLDivElement>(0.15);
   const nodes = [
     { icon: TerminalWindow, title: "Coding Agent", sub: "Claude Code, Codex, Cursor" },
     { icon: Cpu, title: "Local MCP", sub: "Stdio · ~1.8 KB page outline" },
@@ -679,7 +731,11 @@ function LocalBridgeStage({ active }: { active: boolean }) {
   ];
 
   return (
-    <div className={`work-stage ${active ? "cbu-anim-on" : ""}`}>
+    <div
+      ref={ref}
+      className={`work-stage ${active ? "cbu-anim-on" : ""}`}
+      data-demo-paused={!active || !isIntersecting ? "true" : undefined}
+    >
       <ChromeWindow
         variant="dark"
         extensionStatus="connected"
@@ -708,7 +764,7 @@ function LocalBridgeStage({ active }: { active: boolean }) {
                   Latency: 11ms
                 </span>
                 <span className="mono text-[10.5px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-400/25">
-                  v0.6.4 Connected
+                  v0.8.0 Connected
                 </span>
               </div>
             </div>

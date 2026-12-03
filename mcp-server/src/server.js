@@ -3,9 +3,24 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod";
 import { BridgeBrowser } from "./bridge-browser.js";
 import { defaultBridgeFile, readBackend } from "./backend-discovery.js";
-import { BrowserScriptSession } from "./script-runner.js";
+import { BrowserScriptSession, transformPersistentCode } from "./script-runner.js";
+import { assertReadOnly } from "./read-only.js";
 
 const bridgeFile = process.env.BROWSER_USE_BRIDGE_FILE ?? defaultBridgeFile();
+function readCliFlag(name, argv = process.argv.slice(2)) {
+  const prefix = `${name}=`;
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === name && argv[i + 1] && !argv[i + 1].startsWith("--")) return argv[i + 1];
+    if (arg.startsWith(prefix)) return arg.slice(prefix.length);
+  }
+  return undefined;
+}
+const cliBrowser = readCliFlag("--browser") ?? process.env.BROWSER_USE_BROWSER;
+const cliConnectMode = readCliFlag("--connect") ?? process.env.BROWSER_USE_CONNECT;
+const cliCdpUrl = readCliFlag("--cdp-url") ?? process.env.BROWSER_USE_CDP_URL;
+const cliBidiUrl = readCliFlag("--bidi-url") ?? process.env.BROWSER_USE_BIDI_URL;
+const cliSafariUrl = readCliFlag("--safari-url") ?? process.env.BROWSER_USE_SAFARI_URL;
 const stringOrNumber = z.union([z.string(), z.number()]).transform((value) => String(value));
 const returnStateEnum = z.enum(["none", "diff", "full", "screenshot", "both"]);
 const axModeEnum = z.enum(["full", "compact", "interactive"]);
@@ -17,6 +32,10 @@ const keepEntrySchema = z.object({
 const keepParamSchema = z.union([
   z.enum(["handoff", "deliverable"]),
   z.array(keepEntrySchema),
+]);
+const compactKeepParamSchema = z.union([
+  z.enum(["handoff", "deliverable"]),
+  z.array(z.any()),
 ]);
 
 /**
@@ -107,7 +126,14 @@ async function defaultGetBrowser() {
     }
   }
   if (!browserPromise) {
-    browserPromise = BridgeBrowser.connect({ bridgeFile }).catch((error) => {
+    browserPromise = BridgeBrowser.connect({
+      bridgeFile,
+      ...(cliBrowser ? { browser: cliBrowser } : {}),
+      ...(cliConnectMode ? { connectMode: cliConnectMode } : {}),
+      ...(cliCdpUrl ? { cdpUrl: cliCdpUrl } : {}),
+      ...(cliBidiUrl ? { bidiUrl: cliBidiUrl } : {}),
+      ...(cliSafariUrl ? { safariUrl: cliSafariUrl } : {}),
+    }).catch((error) => {
       browserPromise = null;
       throw error;
     });
@@ -183,66 +209,8 @@ async function withOptionalState(browser, tabId, actionResult, returnState = "no
   return stateResponse(state, actionResult);
 }
 
-const batchStepSchema = z.object({
-  action: z.enum([
-    "new_tab", "select_tab", "close_tab", "goto", "back", "forward", "reload",
-    "click", "set_value", "type_text", "press_key", "select_option", "hover",
-    "drag", "scroll", "locator_click", "locator_fill", "upload_files", "wait",
-    "handle_dialog", "set_viewport", "reset_viewport", "name_session",
-    "get_state", "get_content", "evaluate", "read_tab",
-  ]).describe("Action type to execute"),
-  tab_id: stringOrNumber.optional(),
-  url: z.string().optional(),
-  wait_until: z.enum(["commit", "domcontentloaded", "load", "networkidle"]).optional(),
-  element_index: stringOrNumber.optional(),
-  x: z.number().optional(),
-  y: z.number().optional(),
-  click_count: z.number().int().min(1).max(3).optional(),
-  mouse_button: z.enum(["left", "right", "middle"]).optional(),
-  modifiers: z.union([z.string(), z.array(z.string())]).optional(),
-  value: z.union([z.string(), z.array(z.string())]).optional(),
-  label: z.union([z.string(), z.array(z.string())]).optional(),
-  index: z.union([z.number().int(), z.array(z.number().int())]).optional(),
-  text: z.string().optional(),
-  key: z.string().optional(),
-  direction: z.enum(["up", "down", "left", "right"]).optional(),
-  pages: z.number().int().min(1).max(20).optional(),
-  selector: z.string().optional(),
-  frame: z.string().optional(),
-  force: z.boolean().optional(),
-  width: z.number().int().min(100).max(4096).optional(),
-  height: z.number().int().min(100).max(4096).optional(),
-  device_scale_factor: z.number().min(0).max(8).optional(),
-  mobile: z.boolean().optional(),
-  from_index: stringOrNumber.optional(),
-  to_index: stringOrNumber.optional(),
-  from_x: z.number().optional(),
-  from_y: z.number().optional(),
-  to_x: z.number().optional(),
-  to_y: z.number().optional(),
-  files: z.array(z.string()).optional(),
-  state: z.enum(["attached", "detached", "visible", "hidden"]).optional(),
-  load_state: z.enum(["domcontentloaded", "load", "networkidle"]).optional(),
-  timeout_ms: z.number().int().min(0).max(60_000).optional(),
-  accept: z.boolean().optional(),
-  prompt_text: z.string().optional(),
-  name: z.string().min(1).max(80).optional(),
-  color: tabGroupColorEnum.optional(),
-  expression: z.string().optional(),
-  format: z.enum(["text", "markdown", "tables", "links"]).optional(),
-  max_chars: z.number().int().min(200).max(100_000).optional(),
-  mode: axModeEnum.optional(),
-});
-
 const compactBatchStepSchema = z.object({
-  action: batchStepSchema.shape.action,
-  tab_id: stringOrNumber.optional(),
-  url: z.string().optional(),
-  selector: z.string().optional(),
-  element_index: stringOrNumber.optional(),
-  value: z.union([z.string(), z.array(z.string())]).optional(),
-  text: z.string().optional(),
-  key: z.string().optional(),
+  action: z.string(),
 }).passthrough();
 
 const ALL_TOOL_NAMES = [
@@ -325,42 +293,49 @@ export function registerTools(server, deps = {}) {
     await browser?.close();
   });
 
-  registerTool(
-    "browser_status",
-    "Report the Chrome bridge descriptor, connection state, and available tools. Does not open a browser session.",
-    {},
-    guarded(async () => {
-      let bridge;
-      try {
-        await readBackend(bridgeFile);
-        bridge = { state: "ready", file: bridgeFile };
-      } catch (error) {
-        bridge = { state: "unavailable", file: bridgeFile, reason: error instanceof Error ? error.message : String(error) };
-      }
-      return text({
-        bridge,
-        connected: deps.getBrowser ? undefined : browserPromise !== null,
-        node: process.version,
-        profile,
-        tools: activeTools,
-      });
-    }),
-  );
+  const isCompact = profile === "compact";
+  const optDesc = (schema, text) => (isCompact ? schema : schema.describe(text));
+
+  if (allowedTools.has("browser_status")) {
+    registerTool(
+      "browser_status",
+      "Report the Chrome bridge descriptor, connection state, and available tools. Does not open a browser session.",
+      {},
+      guarded(async () => {
+        let bridge;
+        try {
+          await readBackend(bridgeFile);
+          bridge = { state: "ready", file: bridgeFile };
+        } catch (error) {
+          bridge = { state: "unavailable", file: bridgeFile, reason: error instanceof Error ? error.message : String(error) };
+        }
+        return text({
+          bridge,
+          connected: deps.getBrowser ? undefined : browserPromise !== null,
+          node: process.version,
+          profile,
+          tools: activeTools,
+        });
+      }),
+    );
+  }
 
   registerTool(
     "browser_run",
-    "Execute an async JavaScript browser script with persistent session bindings (`browser`/`page`, `ariaSnapshot()`, `ax.write()`, `content.export()`, read-only `evaluate`, `viewImage`, `saveFile`, `readFile`, `saveScreenshot`, `dev.responseBody`, `tabs.content`, `markDeliverable`) and optional `end_turn`.",
+    isCompact
+      ? "Start here (1-2 calls/task): run async JS (page/browser, sleep, saveFile). Combine page.goto(url)+ariaSnapshot()+page.runSteps([...])/fillForm({...})/clickAny(name)/waitForUiSettle() or snapshot() ([ref=N]->click/fill) in 1 script. API: locator/getByRole/getByLabel/frameLocator (.click, .fill, .dragTo, .scrollTo, .selectText), mouse, keyboard, once('dialog',d=>d.accept(txt)), tabs.new, user.openTabs(), waitFor({text})."
+      : "Run async JS browser script (`page`/`browser`, `sleep`): `goto`, `snapshot()` (`[ref=N]` + `click(N)`/`fill(N,v)`), `locator`/`getByRole`/`getByLabel`/`frameLocator` (`.click .fill .type .dragTo`), `mouse`, `keyboard`, `on/once('dialog')`, `ariaSnapshot()`, read-only `evaluate()`, `tabs.new`, `dev.responseBody`, `saveFile`.",
     {
-      code: z.string().min(1).describe("Async JS body with browser/page, log, sleep, saveFile, saveScreenshot"),
-      tab_id: stringOrNumber.optional().describe("Optional initial tab_id"),
-      timeout_ms: z.number().int().min(500).max(300_000).optional().describe("Timeout ms (default 45000, max 300000)"),
-      return_state: returnStateEnum.optional().describe("Post-script state (default diff if result undefined, else none)"),
-      mode: axModeEnum.optional().describe("AX mode: compact (default), full, or interactive"),
-      end_turn: z.boolean().optional().describe("End turn after script succeeds"),
-      keep: keepParamSchema.optional().describe('Keep mode ("handoff" | "deliverable") or [{ tab_id, mode }]'),
-      ungroup: z.boolean().optional().describe("Ungroup tabs on finish"),
-      max_lines: z.number().int().min(1).max(10_000).optional().describe("Max AX lines (default 1500)"),
-      reset_context: z.boolean().optional().describe("Reset persisted variables"),
+      code: optDesc(z.string().min(1), "Async JS body with browser/page, log, sleep, saveFile, saveScreenshot"),
+      tab_id: optDesc(stringOrNumber.optional(), "Optional initial tab_id"),
+      timeout_ms: optDesc(z.number().int().min(500).max(300_000).optional(), "Timeout ms (default 45000, max 300000)"),
+      return_state: optDesc(returnStateEnum.optional(), "Post-script state (default diff if result undefined, else none)"),
+      mode: optDesc(axModeEnum.optional(), "AX mode: compact (default), full, or interactive"),
+      end_turn: optDesc(z.boolean().optional(), "End turn after script succeeds"),
+      keep: optDesc((isCompact ? compactKeepParamSchema : keepParamSchema).optional(), 'Keep mode ("handoff" | "deliverable") or [{ tab_id, mode }]'),
+      ungroup: optDesc(z.boolean().optional(), "Ungroup tabs on finish"),
+      max_lines: optDesc(z.number().int().min(1).max(10_000).optional(), "Max AX lines (default 1500)"),
+      reset_context: optDesc(z.boolean().optional(), "Reset persisted variables"),
     },
     async ({ code, tab_id, timeout_ms, return_state, mode, end_turn, keep, ungroup, max_lines, reset_context }) => {
       let browser = null;
@@ -374,7 +349,8 @@ export function registerTools(server, deps = {}) {
         });
 
         const shouldEndTurn = end_turn === true || (end_turn !== false && (keep !== undefined || run.keptTabs.length > 0 || run.endTurnRequested));
-        const effectiveReturnState = return_state ?? (!shouldEndTurn && run.value === undefined ? "diff" : "none");
+        const effectiveReturnState = return_state ?? (!shouldEndTurn && run.value === undefined && !(run.inspectedState && run.logs.length > 0) ? "diff" : "none");
+        const effectiveMaxLines = max_lines ?? (return_state === undefined ? 400 : 1_500);
 
         let state = null;
         const images = [...run.images];
@@ -386,8 +362,8 @@ export function registerTools(server, deps = {}) {
             screenshot: effectiveReturnState === "both",
             diff: effectiveReturnState === "diff",
             full: effectiveReturnState === "full" || effectiveReturnState === "both",
-            maxLines: max_lines ?? 1_500,
-            mode: mode ?? "compact",
+            maxLines: effectiveMaxLines,
+            mode: browser.preferredAxMode?.(run.activeTabId, mode, "compact") ?? mode ?? "compact",
             allowUnindexedBaseline: true,
           }).catch(() => null);
           if (state?.screenshotBase64) {
@@ -412,6 +388,8 @@ export function registerTools(server, deps = {}) {
         const payload = {
           ok: true,
           tab_id: run.activeTabId,
+          actions_executed: run.actionCount ?? 0,
+          ...(run.stepFailures > 0 ? { step_failures: run.stepFailures } : {}),
           ...(run.value !== undefined ? { result: run.value } : {}),
           ...(run.savedFiles?.length > 0 ? { saved_files: run.savedFiles } : {}),
           ...(run.logs.length > 0 ? { logs: run.logs } : {}),
@@ -463,26 +441,81 @@ export function registerTools(server, deps = {}) {
     },
   );
 
+  const batchStepSchema = isCompact
+    ? null
+    : z.object({
+      action: z.enum([
+        "new_tab", "select_tab", "close_tab", "goto", "back", "forward", "reload",
+        "click", "set_value", "type_text", "press_key", "select_option", "hover",
+        "drag", "scroll", "locator_click", "locator_fill", "upload_files", "wait",
+        "handle_dialog", "set_viewport", "reset_viewport", "name_session",
+        "get_state", "get_content", "evaluate", "read_tab",
+      ]).describe("Action type to execute"),
+      tab_id: stringOrNumber.optional(),
+      url: z.string().optional(),
+      wait_until: z.enum(["commit", "domcontentloaded", "load", "networkidle"]).optional(),
+      element_index: stringOrNumber.optional(),
+      x: z.number().optional(),
+      y: z.number().optional(),
+      click_count: z.number().int().min(1).max(3).optional(),
+      mouse_button: z.enum(["left", "right", "middle"]).optional(),
+      modifiers: z.union([z.string(), z.array(z.string())]).optional(),
+      value: z.union([z.string(), z.array(z.string())]).optional(),
+      label: z.union([z.string(), z.array(z.string())]).optional(),
+      index: z.union([z.number().int(), z.array(z.number().int())]).optional(),
+      text: z.string().optional(),
+      key: z.string().optional(),
+      direction: z.enum(["up", "down", "left", "right"]).optional(),
+      pages: z.number().int().min(1).max(20).optional(),
+      selector: z.string().optional(),
+      frame: z.string().optional(),
+      force: z.boolean().optional(),
+      width: z.number().int().min(100).max(4096).optional(),
+      height: z.number().int().min(100).max(4096).optional(),
+      device_scale_factor: z.number().min(0).max(8).optional(),
+      mobile: z.boolean().optional(),
+      from_index: stringOrNumber.optional(),
+      to_index: stringOrNumber.optional(),
+      from_x: z.number().optional(),
+      from_y: z.number().optional(),
+      to_x: z.number().optional(),
+      to_y: z.number().optional(),
+      files: z.array(z.string()).optional(),
+      state: z.enum(["attached", "detached", "visible", "hidden"]).optional(),
+      load_state: z.enum(["domcontentloaded", "load", "networkidle"]).optional(),
+      timeout_ms: z.number().int().min(0).max(60_000).optional(),
+      accept: z.boolean().optional(),
+      prompt_text: z.string().optional(),
+      name: z.string().min(1).max(80).optional(),
+      color: tabGroupColorEnum.optional(),
+      expression: z.string().optional(),
+      format: z.enum(["text", "markdown", "tables", "links"]).optional(),
+      max_chars: z.number().int().min(200).max(100_000).optional(),
+      mode: axModeEnum.optional(),
+    });
+
   registerTool(
     "browser_batch",
-    "Execute multiple browser actions sequentially in one tool call with automatic settling and final state/diff.",
+    isCompact
+      ? "Run action steps in one call and return state/diff."
+      : "Execute multiple browser actions sequentially in one tool call with automatic settling and final state/diff.",
     {
-      steps: z.array(profile === "compact" ? compactBatchStepSchema : batchStepSchema).min(1).max(50).describe("Ordered action steps"),
-      tab_id: stringOrNumber.optional().describe("Optional tab_id"),
-      return_state: returnStateEnum.optional().describe("Final state (default diff)"),
-      mode: axModeEnum.optional().describe("AX mode: compact (default), full, or interactive"),
-      max_lines: z.number().int().min(1).max(10_000).optional().describe("Max AX lines (default 1500)"),
-      stop_on_error: z.boolean().optional().describe("Stop on first error (default true)"),
-      end_turn: z.boolean().optional().describe("End turn after all steps succeed"),
-      keep: keepParamSchema.optional().describe('Keep mode ("handoff"|"deliverable") or [{ tab_id, mode }]'),
-      ungroup: z.boolean().optional().describe("Ungroup tabs on finish"),
+      steps: optDesc(z.array(isCompact ? compactBatchStepSchema : batchStepSchema).min(1).max(50), "Ordered action steps"),
+      tab_id: optDesc(stringOrNumber.optional(), "Optional tab_id"),
+      return_state: optDesc(returnStateEnum.optional(), "Final state (default diff)"),
+      mode: optDesc(axModeEnum.optional(), "AX mode: compact (default), full, or interactive"),
+      max_lines: optDesc(z.number().int().min(1).max(10_000).optional(), "Max AX lines (default 1500)"),
+      stop_on_error: optDesc(z.boolean().optional(), "Stop on first error (default true)"),
+      end_turn: optDesc(z.boolean().optional(), "End turn after all steps succeed"),
+      keep: optDesc((isCompact ? compactKeepParamSchema : keepParamSchema).optional(), 'Keep mode ("handoff"|"deliverable") or [{ tab_id, mode }]'),
+      ungroup: optDesc(z.boolean().optional(), "Ungroup tabs on finish"),
     },
     guarded(async ({ steps, tab_id, return_state, mode, max_lines, stop_on_error, end_turn, keep, ungroup }) => {
       const browser = await getBrowser();
       const result = await browser.batch(steps, {
         tabId: tab_id,
         returnState: return_state ?? "diff",
-        mode: mode ?? "compact",
+        mode: browser.preferredAxMode?.(tab_id, mode, "compact") ?? mode ?? "compact",
         maxLines: max_lines ?? 1_500,
         stopOnError: stop_on_error !== false,
       });
@@ -526,40 +559,50 @@ export function registerTools(server, deps = {}) {
 
   registerTool(
     "browser_list_tabs",
-    "List Chrome tabs (session + open user tabs) with tab_id, title, url, active, owned, and origin ('agent' | 'user').",
+    isCompact
+      ? "List session and open user tabs."
+      : "List Chrome tabs (session + open user tabs) with tab_id, title, url, active, owned, and origin ('agent' | 'user').",
     {},
     guarded(async () => text(await (await getBrowser()).listTabs())),
   );
 
-  registerTool(
-    "browser_new_tab",
-    "Open a new tab, optionally navigating to a URL. The new tab becomes the active tab.",
-    { url: z.string().optional().describe("URL to open in the new tab") },
-    guarded(async ({ url }) => text(await (await getBrowser()).newTab(url))),
-  );
+  if (allowedTools.has("browser_new_tab")) {
+    registerTool(
+      "browser_new_tab",
+      "Open a new tab, optionally navigating to a URL. The new tab becomes the active tab.",
+      { url: z.string().optional().describe("URL to open in the new tab") },
+      guarded(async ({ url }) => text(await (await getBrowser()).newTab(url))),
+    );
+  }
 
-  registerTool(
-    "browser_select_tab",
-    "Select an existing tab by tab_id (automatically claiming already-open user tabs in Chrome into this session) and make it the active tab.",
-    { tab_id: stringOrNumber.describe("Tab ID from browser_list_tabs to activate and control") },
-    guarded(async ({ tab_id }) => text(await (await getBrowser()).selectTab(tab_id))),
-  );
+  if (allowedTools.has("browser_select_tab")) {
+    registerTool(
+      "browser_select_tab",
+      "Select an existing tab by tab_id (automatically claiming already-open user tabs in Chrome into this session) and make it the active tab.",
+      { tab_id: stringOrNumber.describe("Tab ID from browser_list_tabs to activate and control") },
+      guarded(async ({ tab_id }) => text(await (await getBrowser()).selectTab(tab_id))),
+    );
+  }
 
-  registerTool(
-    "browser_close_tab",
-    "Close a tab owned by this browser session.",
-    { tab_id: stringOrNumber.describe("Tab ID to close") },
-    guarded(async ({ tab_id }) => text(await (await getBrowser()).closeTab(tab_id))),
-  );
+  if (allowedTools.has("browser_close_tab")) {
+    registerTool(
+      "browser_close_tab",
+      "Close a tab owned by this browser session.",
+      { tab_id: stringOrNumber.describe("Tab ID to close") },
+      guarded(async ({ tab_id }) => text(await (await getBrowser()).closeTab(tab_id))),
+    );
+  }
 
   registerTool(
     "browser_goto",
-    "Navigate a tab to a URL (auto-creating a tab if none exists), wait for load, and return the accessibility tree by default.",
+    isCompact
+      ? "Single nav only; prefer browser_run to combine page.goto+snapshot+actions."
+      : "Single navigation only; prefer browser_run to combine page.goto(url) + inspection/actions in one turn.",
     {
-      url: z.string().describe("Destination URL"),
-      tab_id: stringOrNumber.optional().describe("Optional tab_id; defaults to the active tab"),
-      wait_until: z.enum(["commit", "domcontentloaded", "load", "networkidle"]).optional().describe("Load condition. Defaults to load"),
-      return_state: returnStateEnum.optional().describe("State to return after navigation. Defaults to diff"),
+      url: optDesc(z.string(), "Destination URL"),
+      tab_id: optDesc(stringOrNumber.optional(), "Optional tab_id; defaults to the active tab"),
+      wait_until: optDesc(z.enum(["commit", "domcontentloaded", "load", "networkidle"]).optional(), "Load condition. Defaults to load"),
+      return_state: optDesc(returnStateEnum.optional(), "State to return after navigation. Defaults to diff"),
     },
     guarded(async ({ url, tab_id, wait_until, return_state }) => {
       const browser = await getBrowser();
@@ -568,59 +611,67 @@ export function registerTools(server, deps = {}) {
     }),
   );
 
-  registerTool(
-    "browser_back",
-    "Navigate the active tab back in browsing history.",
-    {
-      tab_id: stringOrNumber.optional().describe("Optional tab_id"),
-      return_state: returnStateEnum.optional().describe("Optional post-action state"),
-    },
-    guarded(async ({ tab_id, return_state }) => {
-      const browser = await getBrowser();
-      const result = await browser.history("back", tab_id);
-      return withOptionalState(browser, tab_id, result, return_state);
-    }),
-  );
+  if (allowedTools.has("browser_back")) {
+    registerTool(
+      "browser_back",
+      "Navigate the active tab back in browsing history.",
+      {
+        tab_id: stringOrNumber.optional().describe("Optional tab_id"),
+        return_state: returnStateEnum.optional().describe("Optional post-action state"),
+      },
+      guarded(async ({ tab_id, return_state }) => {
+        const browser = await getBrowser();
+        const result = await browser.history("back", tab_id);
+        return withOptionalState(browser, tab_id, result, return_state);
+      }),
+    );
+  }
 
-  registerTool(
-    "browser_forward",
-    "Navigate the active tab forward in browsing history.",
-    {
-      tab_id: stringOrNumber.optional().describe("Optional tab_id"),
-      return_state: returnStateEnum.optional().describe("Optional post-action state"),
-    },
-    guarded(async ({ tab_id, return_state }) => {
-      const browser = await getBrowser();
-      const result = await browser.history("forward", tab_id);
-      return withOptionalState(browser, tab_id, result, return_state);
-    }),
-  );
+  if (allowedTools.has("browser_forward")) {
+    registerTool(
+      "browser_forward",
+      "Navigate the active tab forward in browsing history.",
+      {
+        tab_id: stringOrNumber.optional().describe("Optional tab_id"),
+        return_state: returnStateEnum.optional().describe("Optional post-action state"),
+      },
+      guarded(async ({ tab_id, return_state }) => {
+        const browser = await getBrowser();
+        const result = await browser.history("forward", tab_id);
+        return withOptionalState(browser, tab_id, result, return_state);
+      }),
+    );
+  }
 
-  registerTool(
-    "browser_reload",
-    "Reload the active tab and wait for the document to finish loading.",
-    {
-      tab_id: stringOrNumber.optional().describe("Optional tab_id"),
-      return_state: returnStateEnum.optional().describe("Optional post-action state"),
-    },
-    guarded(async ({ tab_id, return_state }) => {
-      const browser = await getBrowser();
-      const result = await browser.reload(tab_id);
-      return withOptionalState(browser, tab_id, result, return_state);
-    }),
-  );
+  if (allowedTools.has("browser_reload")) {
+    registerTool(
+      "browser_reload",
+      "Reload the active tab and wait for the document to finish loading.",
+      {
+        tab_id: stringOrNumber.optional().describe("Optional tab_id"),
+        return_state: returnStateEnum.optional().describe("Optional post-action state"),
+      },
+      guarded(async ({ tab_id, return_state }) => {
+        const browser = await getBrowser();
+        const result = await browser.reload(tab_id);
+        return withOptionalState(browser, tab_id, result, return_state);
+      }),
+    );
+  }
 
   registerTool(
     "browser_get_state",
-    "Return the page accessibility tree as <ax_state> (diff-first unless full=true), plus optional screenshot.",
+    isCompact
+      ? "Snapshot only; prefer page.snapshot() inside browser_run."
+      : "Return the page accessibility tree as <ax_state> (diff-first unless full=true), plus optional screenshot.",
     {
-      tab_id: stringOrNumber.optional().describe("Optional tab_id"),
-      screenshot: z.boolean().optional().describe("Include viewport screenshot (default false)"),
-      full_page: z.boolean().optional().describe("Full-page screenshot when screenshot=true"),
-      format: z.enum(["jpeg", "png"]).optional().describe("Screenshot format (default jpeg)"),
-      full: z.boolean().optional().describe("Return full AX tree instead of diff"),
-      mode: axModeEnum.optional().describe("AX mode: compact (default), full, or interactive"),
-      max_lines: z.number().int().min(1).max(10_000).optional().describe("Max accessibility lines (default 2000)"),
+      tab_id: optDesc(stringOrNumber.optional(), "Optional tab_id"),
+      screenshot: optDesc(z.boolean().optional(), "Include viewport screenshot (default false)"),
+      full_page: optDesc(z.boolean().optional(), "Full-page screenshot when screenshot=true"),
+      format: optDesc(z.enum(["jpeg", "png"]).optional(), "Screenshot format (default jpeg)"),
+      full: optDesc(z.boolean().optional(), "Return full AX tree instead of diff"),
+      mode: optDesc(axModeEnum.optional(), "AX mode: compact (default), full, or interactive"),
+      max_lines: optDesc(z.number().int().min(1).max(10_000).optional(), "Max accessibility lines (default 2000)"),
     },
     guarded(async ({ tab_id, screenshot, full_page, format, full, mode, max_lines }) => stateResponse(
       await (await getBrowser()).getState(tab_id, {
@@ -635,468 +686,488 @@ export function registerTools(server, deps = {}) {
     )),
   );
 
-  registerTool(
-    "browser_click",
-    "Click elements by element_index (or comma-separated indices) or viewport coordinates (x, y), with Shadow-DOM hit-testing.",
-    {
-      element_index: stringOrNumber.optional().describe("Element index, or comma-separated indices such as '11, 12, 11'"),
-      x: z.number().optional().describe("Viewport X coordinate when clicking without element_index"),
-      y: z.number().optional().describe("Viewport Y coordinate when clicking without element_index"),
-      click_count: z.number().int().min(1).max(3).optional().describe("Clicks per element. Defaults to 1"),
-      mouse_button: z.enum(["left", "right", "middle"]).optional().describe("Mouse button. Defaults to left"),
-      modifiers: z.union([z.string(), z.array(z.string())]).optional().describe("Modifier keys held during click"),
-      tab_id: stringOrNumber.optional().describe("Optional tab_id"),
-      return_state: returnStateEnum.optional().describe("Optional post-action state"),
-    },
-    guarded(async ({ element_index, x, y, click_count, mouse_button, modifiers, tab_id, return_state }) => {
-      const browser = await getBrowser();
-      const result = await browser.click(element_index, {
-        tabId: tab_id,
-        x,
-        y,
-        clickCount: click_count ?? 1,
-        button: mouse_button ?? "left",
-        modifiers,
-        settle: Boolean(return_state && return_state !== "none"),
-      });
-      return withOptionalState(browser, tab_id, result, return_state);
-    }),
-  );
-
-  registerTool(
-    "browser_set_value",
-    "Semantically set the value of an input, textarea, checkbox/radio ('true'/'false'), select, or contenteditable element by element_index.",
-    {
-      element_index: stringOrNumber.describe("Element index"),
-      value: z.string().describe("Value to assign"),
-      tab_id: stringOrNumber.optional().describe("Optional tab_id"),
-      return_state: returnStateEnum.optional().describe("Optional post-action state"),
-    },
-    guarded(async ({ element_index, value, tab_id, return_state }) => {
-      const browser = await getBrowser();
-      const result = await browser.setValue(element_index, value, { tabId: tab_id });
-      return withOptionalState(browser, tab_id, result, return_state);
-    }),
-  );
-
-  registerTool(
-    "browser_type_text",
-    "Insert literal text into the focused element, optionally focusing an element_index first.",
-    {
-      text: z.string().describe("Text to type"),
-      element_index: stringOrNumber.optional().describe("Optional element index to focus first"),
-      tab_id: stringOrNumber.optional().describe("Optional tab_id"),
-      return_state: returnStateEnum.optional().describe("Optional post-action state"),
-    },
-    guarded(async ({ text: value, element_index, tab_id, return_state }) => {
-      const browser = await getBrowser();
-      const result = await browser.typeText(value, { tabId: tab_id, elementIndex: element_index });
-      return withOptionalState(browser, tab_id, result, return_state);
-    }),
-  );
-
-  registerTool(
-    "browser_press_key",
-    "Press a key or chord such as Return, Tab, Escape, or super+a.",
-    {
-      key: z.string().describe("Key or chord to press"),
-      element_index: stringOrNumber.optional().describe("Optional element index to focus first"),
-      tab_id: stringOrNumber.optional().describe("Optional tab_id"),
-      return_state: returnStateEnum.optional().describe("Optional post-action state"),
-    },
-    guarded(async ({ key, element_index, tab_id, return_state }) => {
-      const browser = await getBrowser();
-      const result = await browser.pressKey(key, {
-        tabId: tab_id,
-        elementIndex: element_index,
-        settle: Boolean(return_state && return_state !== "none"),
-      });
-      return withOptionalState(browser, tab_id, result, return_state);
-    }),
-  );
-
-  registerTool(
-    "browser_select_option",
-    "Select one or more options on a <select> element by value, label, or index using element_index or a locator.",
-    {
-      element_index: stringOrNumber.optional().describe("Element index of the <select>"),
-      selector: z.string().optional().describe("Locator expression if not using element_index"),
-      frame: z.string().optional().describe("Optional iframe CSS selector chain (>>) "),
-      value: z.union([z.string(), z.array(z.string())]).optional().describe("Option value(s)"),
-      label: z.union([z.string(), z.array(z.string())]).optional().describe("Option label(s)"),
-      index: z.union([z.number().int(), z.array(z.number().int())]).optional().describe("0-based option index/indices"),
-      tab_id: stringOrNumber.optional().describe("Optional tab_id"),
-      return_state: returnStateEnum.optional().describe("Optional post-action state"),
-    },
-    guarded(async ({ element_index, selector, frame, value, label, index, tab_id, return_state }) => {
-      const browser = await getBrowser();
-      const result = await browser.selectOption({ tabId: tab_id, elementIndex: element_index, selector, frame, value, label, index });
-      return withOptionalState(browser, tab_id, result, return_state);
-    }),
-  );
-
-  registerTool(
-    "browser_hover",
-    "Hover the pointer over an element_index, locator selector, or viewport coordinates (x, y).",
-    {
-      element_index: stringOrNumber.optional().describe("Element index to hover"),
-      selector: z.string().optional().describe("Locator expression to hover"),
-      frame: z.string().optional().describe("Optional iframe CSS selector chain (>>)"),
-      x: z.number().optional().describe("Viewport X coordinate"),
-      y: z.number().optional().describe("Viewport Y coordinate"),
-      tab_id: stringOrNumber.optional().describe("Optional tab_id"),
-      return_state: returnStateEnum.optional().describe("Optional post-action state"),
-    },
-    guarded(async ({ element_index, selector, frame, x, y, tab_id, return_state }) => {
-      const browser = await getBrowser();
-      const result = await browser.hover({ tabId: tab_id, elementIndex: element_index, selector, frame, x, y });
-      return withOptionalState(browser, tab_id, result, return_state);
-    }),
-  );
-
-  registerTool(
-    "browser_drag",
-    "Drag from a start element/coordinate to a target element/coordinate.",
-    {
-      from_index: stringOrNumber.optional().describe("Start element_index"),
-      to_index: stringOrNumber.optional().describe("End element_index"),
-      from_x: z.number().optional().describe("Start X coordinate"),
-      from_y: z.number().optional().describe("Start Y coordinate"),
-      to_x: z.number().optional().describe("End X coordinate"),
-      to_y: z.number().optional().describe("End Y coordinate"),
-      steps: z.number().int().min(2).max(30).optional().describe("Intermediate mouse move steps. Defaults to 8"),
-      tab_id: stringOrNumber.optional().describe("Optional tab_id"),
-      return_state: returnStateEnum.optional().describe("Optional post-action state"),
-    },
-    guarded(async ({ from_index, to_index, from_x, from_y, to_x, to_y, steps, tab_id, return_state }) => {
-      const browser = await getBrowser();
-      const result = await browser.drag({
-        tabId: tab_id,
-        fromIndex: from_index,
-        toIndex: to_index,
-        fromX: from_x,
-        fromY: from_y,
-        toX: to_x,
-        toY: to_y,
-        steps,
-      });
-      return withOptionalState(browser, tab_id, result, return_state);
-    }),
-  );
-
-  registerTool(
-    "browser_scroll",
-    "Scroll the page, or a scrollable element_index / coordinate, by whole pages.",
-    {
-      direction: z.enum(["up", "down", "left", "right"]).describe("Scroll direction"),
-      pages: z.number().int().min(1).max(20).optional().describe("Pages to scroll. Defaults to 1"),
-      element_index: stringOrNumber.optional().describe("Optional element to scroll"),
-      x: z.number().optional().describe("Optional viewport X coordinate"),
-      y: z.number().optional().describe("Optional viewport Y coordinate"),
-      tab_id: stringOrNumber.optional().describe("Optional tab_id"),
-      return_state: returnStateEnum.optional().describe("Optional post-action state"),
-    },
-    guarded(async ({ direction, pages, element_index, x, y, tab_id, return_state }) => {
-      const browser = await getBrowser();
-      const result = await browser.scroll(direction, { tabId: tab_id, elementIndex: element_index, x, y, pages: pages ?? 1 });
-      return withOptionalState(browser, tab_id, result, return_state);
-    }),
-  );
-
-  registerTool(
-    "browser_locator_click",
-    "Click a single element matched by CSS, text=..., role=..., label=..., placeholder=..., testid=..., or chained >> locators (with built-in actionability auto-wait and open Shadow DOM / iframe piercing).",
-    {
-      selector: z.string().describe("Locator expression"),
-      frame: z.string().optional().describe("CSS selector of an iframe, nested with >>"),
-      click_count: z.number().int().min(1).max(3).optional().describe("Number of clicks. Defaults to 1"),
-      mouse_button: z.enum(["left", "right", "middle"]).optional().describe("Mouse button. Defaults to left"),
-      modifiers: z.union([z.string(), z.array(z.string())]).optional().describe("Modifier keys held during click"),
-      force: z.boolean().optional().describe("Bypass visibility/enabled/coverage checks. Defaults to false"),
-      timeout_ms: z.number().int().min(0).max(60_000).optional().describe("Auto-wait timeout in ms (0 disables retry). Defaults to 3000"),
-      tab_id: stringOrNumber.optional().describe("Optional tab_id"),
-      return_state: returnStateEnum.optional().describe("Optional post-action state"),
-    },
-    guarded(async ({ selector, frame, click_count, mouse_button, modifiers, force, timeout_ms, tab_id, return_state }) => {
-      const browser = await getBrowser();
-      const result = await browser.locatorClick(selector, {
-        tabId: tab_id,
-        frame,
-        clickCount: click_count ?? 1,
-        button: mouse_button ?? "left",
-        modifiers,
-        force: force === true,
-        timeoutMs: timeout_ms,
-        settle: Boolean(return_state && return_state !== "none"),
-      });
-      return withOptionalState(browser, tab_id, result, return_state);
-    }),
-  );
-
-  registerTool(
-    "browser_locator_fill",
-    "Fill a single element matched by CSS, text=..., role=..., label=..., placeholder=..., testid=..., or chained >> locators (with built-in auto-wait).",
-    {
-      selector: z.string().describe("Locator expression"),
-      value: z.string().describe("Value to fill"),
-      frame: z.string().optional().describe("CSS selector of an iframe, nested with >>"),
-      force: z.boolean().optional().describe("Bypass visibility/enabled checks. Defaults to false"),
-      timeout_ms: z.number().int().min(0).max(60_000).optional().describe("Auto-wait timeout in ms (0 disables retry). Defaults to 3000"),
-      tab_id: stringOrNumber.optional().describe("Optional tab_id"),
-      return_state: returnStateEnum.optional().describe("Optional post-action state"),
-    },
-    guarded(async ({ selector, value, frame, force, timeout_ms, tab_id, return_state }) => {
-      const browser = await getBrowser();
-      const result = await browser.locatorFill(selector, value, {
-        tabId: tab_id,
-        frame,
-        force: force === true,
-        timeoutMs: timeout_ms,
-      });
-      return withOptionalState(browser, tab_id, result, return_state);
-    }),
-  );
-
-  registerTool(
-    "browser_wait_for",
-    "Wait until a selector reaches a state, text appears on the page, URL matches, or load_state completes.",
-    {
-      selector: z.string().optional().describe("Locator expression to wait for"),
-      text: z.string().optional().describe("Visible text substring to wait for"),
-      url: z.string().optional().describe("URL or substring to wait for"),
-      load_state: z.enum(["domcontentloaded", "load", "networkidle"]).optional().describe("Document load state to wait for"),
-      state: z.enum(["attached", "detached", "visible", "hidden"]).optional().describe("Selector state. Defaults to visible"),
-      frame: z.string().optional().describe("Optional iframe CSS selector chain"),
-      timeout_ms: z.number().int().min(100).max(60_000).optional().describe("Timeout in ms. Defaults to 10000"),
-      tab_id: stringOrNumber.optional().describe("Optional tab_id"),
-    },
-    guarded(async ({ selector, text: expectedText, url, load_state, state, frame, timeout_ms, tab_id }) => text(
-      await (await getBrowser()).waitFor({
-        tabId: tab_id,
-        selector,
-        text: expectedText,
-        url,
-        loadState: load_state,
-        state: state ?? "visible",
-        frame,
-        timeoutMs: timeout_ms ?? 10_000,
+  if (!isCompact) {
+    registerTool(
+      "browser_click",
+      "Click elements by element_index (or comma-separated indices) or viewport coordinates (x, y), with Shadow-DOM hit-testing.",
+      {
+        element_index: stringOrNumber.optional().describe("Element index, or comma-separated indices such as '11, 12, 11'"),
+        x: z.number().optional().describe("Viewport X coordinate when clicking without element_index"),
+        y: z.number().optional().describe("Viewport Y coordinate when clicking without element_index"),
+        click_count: z.number().int().min(1).max(3).optional().describe("Clicks per element. Defaults to 1"),
+        mouse_button: z.enum(["left", "right", "middle"]).optional().describe("Mouse button. Defaults to left"),
+        modifiers: z.union([z.string(), z.array(z.string())]).optional().describe("Modifier keys held during click"),
+        tab_id: stringOrNumber.optional().describe("Optional tab_id"),
+        return_state: returnStateEnum.optional().describe("Optional post-action state"),
+      },
+      guarded(async ({ element_index, x, y, click_count, mouse_button, modifiers, tab_id, return_state }) => {
+        const browser = await getBrowser();
+        const result = await browser.click(element_index, {
+          tabId: tab_id,
+          x,
+          y,
+          clickCount: click_count ?? 1,
+          button: mouse_button ?? "left",
+          modifiers,
+          settle: Boolean(return_state && return_state !== "none"),
+        });
+        return withOptionalState(browser, tab_id, result, return_state);
       }),
-    )),
-  );
+    );
 
-  registerTool(
-    "browser_upload_files",
-    "Set absolute local file path(s) on an <input type='file'> element (by element_index or CSS selector) or an active file chooser.",
-    {
-      files: z.array(z.string()).min(1).describe("Absolute local file paths"),
-      element_index: stringOrNumber.optional().describe("Element index of the file input"),
-      selector: z.string().optional().describe("CSS selector of the file input"),
-      frame: z.string().optional().describe("Optional iframe CSS selector chain"),
-      tab_id: stringOrNumber.optional().describe("Optional tab_id"),
-      return_state: returnStateEnum.optional().describe("Optional post-action state"),
-    },
-    guarded(async ({ files, element_index, selector, frame, tab_id, return_state }) => {
-      const browser = await getBrowser();
-      const result = await browser.uploadFiles(files, { tabId: tab_id, elementIndex: element_index, selector, frame });
-      return withOptionalState(browser, tab_id, result, return_state);
-    }),
-  );
+    registerTool(
+      "browser_set_value",
+      "Semantically set the value of an input, textarea, checkbox/radio ('true'/'false'), select, or contenteditable element by element_index.",
+      {
+        element_index: stringOrNumber.describe("Element index"),
+        value: z.string().describe("Value to assign"),
+        tab_id: stringOrNumber.optional().describe("Optional tab_id"),
+        return_state: returnStateEnum.optional().describe("Optional post-action state"),
+      },
+      guarded(async ({ element_index, value, tab_id, return_state }) => {
+        const browser = await getBrowser();
+        const result = await browser.setValue(element_index, value, { tabId: tab_id });
+        return withOptionalState(browser, tab_id, result, return_state);
+      }),
+    );
+
+    registerTool(
+      "browser_type_text",
+      "Insert literal text into the focused element, optionally focusing an element_index first.",
+      {
+        text: z.string().describe("Text to type"),
+        element_index: stringOrNumber.optional().describe("Optional element index to focus first"),
+        key_events: z.boolean().optional().describe("Dispatch per-char keyDown/keyUp events for autocomplete widgets"),
+        tab_id: stringOrNumber.optional().describe("Optional tab_id"),
+        return_state: returnStateEnum.optional().describe("Optional post-action state"),
+      },
+      guarded(async ({ text: value, element_index, key_events, tab_id, return_state }) => {
+        const browser = await getBrowser();
+        const result = await browser.typeText(value, {
+          tabId: tab_id,
+          elementIndex: element_index,
+          keyEvents: key_events === true,
+        });
+        return withOptionalState(browser, tab_id, result, return_state);
+      }),
+    );
+
+    registerTool(
+      "browser_press_key",
+      "Press a key or chord such as Return, Tab, Escape, or super+a.",
+      {
+        key: z.string().describe("Key or chord to press"),
+        element_index: stringOrNumber.optional().describe("Optional element index to focus first"),
+        tab_id: stringOrNumber.optional().describe("Optional tab_id"),
+        return_state: returnStateEnum.optional().describe("Optional post-action state"),
+      },
+      guarded(async ({ key, element_index, tab_id, return_state }) => {
+        const browser = await getBrowser();
+        const result = await browser.pressKey(key, {
+          tabId: tab_id,
+          elementIndex: element_index,
+          settle: Boolean(return_state && return_state !== "none"),
+        });
+        return withOptionalState(browser, tab_id, result, return_state);
+      }),
+    );
+
+    registerTool(
+      "browser_select_option",
+      "Select one or more options on a <select> element by value, label, or index using element_index or a locator.",
+      {
+        element_index: stringOrNumber.optional().describe("Element index of the <select>"),
+        selector: z.string().optional().describe("Locator expression if not using element_index"),
+        frame: z.string().optional().describe("Optional iframe CSS selector chain (>>) "),
+        value: z.union([z.string(), z.array(z.string())]).optional().describe("Option value(s)"),
+        label: z.union([z.string(), z.array(z.string())]).optional().describe("Option label(s)"),
+        index: z.union([z.number().int(), z.array(z.number().int())]).optional().describe("0-based option index/indices"),
+        tab_id: stringOrNumber.optional().describe("Optional tab_id"),
+        return_state: returnStateEnum.optional().describe("Optional post-action state"),
+      },
+      guarded(async ({ element_index, selector, frame, value, label, index, tab_id, return_state }) => {
+        const browser = await getBrowser();
+        const result = await browser.selectOption({ tabId: tab_id, elementIndex: element_index, selector, frame, value, label, index });
+        return withOptionalState(browser, tab_id, result, return_state);
+      }),
+    );
+
+    registerTool(
+      "browser_hover",
+      "Hover the pointer over an element_index, locator selector, or viewport coordinates (x, y).",
+      {
+        element_index: stringOrNumber.optional().describe("Element index to hover"),
+        selector: z.string().optional().describe("Locator expression to hover"),
+        frame: z.string().optional().describe("Optional iframe CSS selector chain (>>)"),
+        x: z.number().optional().describe("Viewport X coordinate"),
+        y: z.number().optional().describe("Viewport Y coordinate"),
+        tab_id: stringOrNumber.optional().describe("Optional tab_id"),
+        return_state: returnStateEnum.optional().describe("Optional post-action state"),
+      },
+      guarded(async ({ element_index, selector, frame, x, y, tab_id, return_state }) => {
+        const browser = await getBrowser();
+        const result = await browser.hover({ tabId: tab_id, elementIndex: element_index, selector, frame, x, y });
+        return withOptionalState(browser, tab_id, result, return_state);
+      }),
+    );
+
+    registerTool(
+      "browser_drag",
+      "Drag from a start element/coordinate to a target element/coordinate.",
+      {
+        from_index: stringOrNumber.optional().describe("Start element_index"),
+        to_index: stringOrNumber.optional().describe("End element_index"),
+        from_x: z.number().optional().describe("Start X coordinate"),
+        from_y: z.number().optional().describe("Start Y coordinate"),
+        to_x: z.number().optional().describe("End X coordinate"),
+        to_y: z.number().optional().describe("End Y coordinate"),
+        steps: z.number().int().min(2).max(30).optional().describe("Intermediate mouse move steps. Defaults to 8"),
+        tab_id: stringOrNumber.optional().describe("Optional tab_id"),
+        return_state: returnStateEnum.optional().describe("Optional post-action state"),
+      },
+      guarded(async ({ from_index, to_index, from_x, from_y, to_x, to_y, steps, tab_id, return_state }) => {
+        const browser = await getBrowser();
+        const result = await browser.drag({
+          tabId: tab_id,
+          fromIndex: from_index,
+          toIndex: to_index,
+          fromX: from_x,
+          fromY: from_y,
+          toX: to_x,
+          toY: to_y,
+          steps,
+        });
+        return withOptionalState(browser, tab_id, result, return_state);
+      }),
+    );
+
+    registerTool(
+      "browser_scroll",
+      "Scroll the page, or a scrollable element_index / coordinate, by whole pages.",
+      {
+        direction: z.enum(["up", "down", "left", "right"]).describe("Scroll direction"),
+        pages: z.number().int().min(1).max(20).optional().describe("Pages to scroll. Defaults to 1"),
+        element_index: stringOrNumber.optional().describe("Optional element to scroll"),
+        x: z.number().optional().describe("Optional viewport X coordinate"),
+        y: z.number().optional().describe("Optional viewport Y coordinate"),
+        tab_id: stringOrNumber.optional().describe("Optional tab_id"),
+        return_state: returnStateEnum.optional().describe("Optional post-action state"),
+      },
+      guarded(async ({ direction, pages, element_index, x, y, tab_id, return_state }) => {
+        const browser = await getBrowser();
+        const result = await browser.scroll(direction, { tabId: tab_id, elementIndex: element_index, x, y, pages: pages ?? 1 });
+        return withOptionalState(browser, tab_id, result, return_state);
+      }),
+    );
+
+    registerTool(
+      "browser_locator_click",
+      "Click a single element matched by CSS, text=..., role=..., label=..., placeholder=..., testid=..., or chained >> locators (with built-in actionability auto-wait and open Shadow DOM / iframe piercing).",
+      {
+        selector: z.string().describe("Locator expression"),
+        frame: z.string().optional().describe("CSS selector of an iframe, nested with >>"),
+        click_count: z.number().int().min(1).max(3).optional().describe("Number of clicks. Defaults to 1"),
+        mouse_button: z.enum(["left", "right", "middle"]).optional().describe("Mouse button. Defaults to left"),
+        modifiers: z.union([z.string(), z.array(z.string())]).optional().describe("Modifier keys held during click"),
+        force: z.boolean().optional().describe("Bypass visibility/enabled/coverage checks. Defaults to false"),
+        timeout_ms: z.number().int().min(0).max(60_000).optional().describe("Auto-wait timeout in ms (0 disables retry). Defaults to 3000"),
+        tab_id: stringOrNumber.optional().describe("Optional tab_id"),
+        return_state: returnStateEnum.optional().describe("Optional post-action state"),
+      },
+      guarded(async ({ selector, frame, click_count, mouse_button, modifiers, force, timeout_ms, tab_id, return_state }) => {
+        const browser = await getBrowser();
+        const result = await browser.locatorClick(selector, {
+          tabId: tab_id,
+          frame,
+          clickCount: click_count ?? 1,
+          button: mouse_button ?? "left",
+          modifiers,
+          force: force === true,
+          timeoutMs: timeout_ms,
+          settle: Boolean(return_state && return_state !== "none"),
+        });
+        return withOptionalState(browser, tab_id, result, return_state);
+      }),
+    );
+
+    registerTool(
+      "browser_locator_fill",
+      "Fill a single element matched by CSS, text=..., role=..., label=..., placeholder=..., testid=..., or chained >> locators (with built-in auto-wait).",
+      {
+        selector: z.string().describe("Locator expression"),
+        value: z.string().describe("Value to fill"),
+        frame: z.string().optional().describe("CSS selector of an iframe, nested with >>"),
+        force: z.boolean().optional().describe("Bypass visibility/enabled checks. Defaults to false"),
+        timeout_ms: z.number().int().min(0).max(60_000).optional().describe("Auto-wait timeout in ms (0 disables retry). Defaults to 3000"),
+        tab_id: stringOrNumber.optional().describe("Optional tab_id"),
+        return_state: returnStateEnum.optional().describe("Optional post-action state"),
+      },
+      guarded(async ({ selector, value, frame, force, timeout_ms, tab_id, return_state }) => {
+        const browser = await getBrowser();
+        const result = await browser.locatorFill(selector, value, {
+          tabId: tab_id,
+          frame,
+          force: force === true,
+          timeoutMs: timeout_ms,
+        });
+        return withOptionalState(browser, tab_id, result, return_state);
+      }),
+    );
+
+    registerTool(
+      "browser_wait_for",
+      "Wait until a selector reaches a state, text appears on the page, URL matches, or load_state completes.",
+      {
+        selector: z.string().optional().describe("Locator expression to wait for"),
+        text: z.string().optional().describe("Visible text substring to wait for"),
+        url: z.string().optional().describe("URL or substring to wait for"),
+        load_state: z.enum(["domcontentloaded", "load", "networkidle"]).optional().describe("Document load state to wait for"),
+        state: z.enum(["attached", "detached", "visible", "hidden"]).optional().describe("Selector state. Defaults to visible"),
+        frame: z.string().optional().describe("Optional iframe CSS selector chain"),
+        timeout_ms: z.number().int().min(100).max(60_000).optional().describe("Timeout in ms. Defaults to 10000"),
+        tab_id: stringOrNumber.optional().describe("Optional tab_id"),
+      },
+      guarded(async ({ selector, text: expectedText, url, load_state, state, frame, timeout_ms, tab_id }) => text(
+        await (await getBrowser()).waitFor({
+          tabId: tab_id,
+          selector,
+          text: expectedText,
+          url,
+          loadState: load_state,
+          state: state ?? "visible",
+          frame,
+          timeoutMs: timeout_ms ?? 10_000,
+        }),
+      )),
+    );
+
+    registerTool(
+      "browser_upload_files",
+      "Set absolute local file path(s) on an <input type='file'> element (by element_index or CSS selector) or an active file chooser.",
+      {
+        files: z.array(z.string()).min(1).describe("Absolute local file paths"),
+        element_index: stringOrNumber.optional().describe("Element index of the file input"),
+        selector: z.string().optional().describe("CSS selector of the file input"),
+        frame: z.string().optional().describe("Optional iframe CSS selector chain"),
+        tab_id: stringOrNumber.optional().describe("Optional tab_id"),
+        return_state: returnStateEnum.optional().describe("Optional post-action state"),
+      },
+      guarded(async ({ files, element_index, selector, frame, tab_id, return_state }) => {
+        const browser = await getBrowser();
+        const result = await browser.uploadFiles(files, { tabId: tab_id, elementIndex: element_index, selector, frame });
+        return withOptionalState(browser, tab_id, result, return_state);
+      }),
+    );
+  }
 
   registerTool(
     "browser_screenshot",
-    "Capture a CSS-scaled screenshot (JPEG quality 75, max width 1280px by default).",
+    isCompact
+      ? "Capture JPEG/PNG screenshot with optional Set-of-Mark labels."
+      : "Capture a CSS-scaled screenshot (JPEG quality 75, max width 1280px by default).",
     {
-      full_page: z.boolean().optional().describe("Capture beyond the viewport"),
-      format: z.enum(["jpeg", "png"]).optional().describe("Image format (default jpeg)"),
-      quality: z.number().int().min(10).max(100).optional().describe("JPEG quality 10-100 (default 75)"),
-      max_width: z.number().int().min(320).max(4096).optional().describe("Cap viewport screenshot CSS width (default 1280)"),
-      clip: z.object({
+      full_page: optDesc(z.boolean().optional(), "Capture beyond the viewport"),
+      format: optDesc(z.enum(["jpeg", "png"]).optional(), "Image format (default jpeg)"),
+      quality: optDesc(z.number().int().min(10).max(100).optional(), "JPEG quality 10-100 (default 75)"),
+      max_width: optDesc(z.number().int().min(320).max(4096).optional(), "Cap viewport screenshot CSS width (default 1280)"),
+      clip: optDesc(z.object({
         x: z.number(),
         y: z.number(),
         width: z.number().positive(),
         height: z.number().positive(),
-      }).optional().describe("Optional viewport clip rectangle"),
-      tab_id: stringOrNumber.optional().describe("Optional tab_id"),
+      }).optional(), "Optional viewport clip rectangle"),
+      tab_id: optDesc(stringOrNumber.optional(), "Optional tab_id"),
+      labels: optDesc(z.boolean().optional(), "Overlay numbered Set-of-Mark badges"),
     },
-    guarded(async ({ full_page, format, quality, max_width, clip, tab_id }) => {
+    guarded(async ({ full_page, format, quality, max_width, clip, tab_id, labels }) => {
       const capture = await (await getBrowser()).screenshot(tab_id, {
         fullPage: full_page === true,
         format: format ?? "jpeg",
         quality: quality ?? 75,
         ...(max_width !== undefined ? { maxWidth: max_width } : {}),
         clip,
+        labels: labels === true,
       });
       return { content: [{ type: "image", data: capture.data, mimeType: capture.mimeType }] };
     }),
   );
 
-  registerTool(
-    "browser_evaluate",
-    "Evaluate a read-only JavaScript expression in the page and return its value. Assignment, DOM mutation, navigation, and network calls are rejected.",
-    {
-      expression: z.string().describe("Read-only JavaScript expression"),
-      tab_id: stringOrNumber.optional().describe("Optional tab_id"),
-    },
-    guarded(async ({ expression, tab_id }) => text(await (await getBrowser()).evaluate(expression, { tabId: tab_id }))),
-  );
+  if (allowedTools.has("browser_evaluate")) {
+    registerTool(
+      "browser_evaluate",
+      "Evaluate a read-only JavaScript expression in the page and return its value. Assignment, DOM mutation, navigation, and network calls are rejected.",
+      {
+        expression: z.string().describe("Read-only JavaScript expression"),
+        tab_id: stringOrNumber.optional().describe("Optional tab_id"),
+        world: z.enum(["main", "isolated"]).optional().describe("Execution world (default main)"),
+      },
+      guarded(async ({ expression, tab_id, world }) => text(await (await getBrowser()).evaluate(expression, { tabId: tab_id, world }))),
+    );
+  }
 
-  registerTool(
-    "browser_get_content",
-    "Return page content as plain text, clean Readability-style markdown, extracted tables, or links.",
-    {
-      tab_id: stringOrNumber.optional().describe("Optional tab_id"),
-      format: z.enum(["text", "markdown", "tables", "links"]).optional().describe("Extraction format (default text)"),
-      max_chars: z.number().int().min(200).max(100_000).optional().describe("Character limit (default 16000 for structured formats)"),
-    },
-    guarded(async ({ tab_id, format, max_chars }) => {
-      const opts = (format || max_chars !== undefined)
-        ? { ...(format ? { format } : {}), ...(max_chars !== undefined ? { maxChars: max_chars } : {}) }
-        : undefined;
-      const result = await (await getBrowser()).getContent(tab_id, opts);
-      if (format === "tables" || format === "links") {
-        const clean = { ...result };
-        if (clean.content === clean.text) delete clean.content;
-        return text(clean);
-      }
-      return text(result.content ?? result.text);
-    }),
-  );
-
-  registerTool(
-    "browser_dom_snapshot",
-    "Return a compact visible DOM tree (default) or clean YAML ARIA snapshot (`format=\"aria\"`) for fast selector discovery or line filtering.",
-    {
-      format: z.enum(["dom", "aria"]).optional().describe('Snapshot format: "dom" (compact visible DOM) or "aria" (YAML ARIA tree). Defaults to "dom"'),
-      mode: axModeEnum.optional().describe("ARIA compression mode when format='aria': compact (default), full, or interactive"),
-      max_chars: z.number().int().min(1_000).max(100_000).optional().describe("Character limit for DOM format. Defaults to 24000"),
-      max_lines: z.number().int().min(1).max(10_000).optional().describe("Line limit for ARIA format. Defaults to 2000"),
-      tab_id: stringOrNumber.optional().describe("Optional tab_id"),
-    },
-    guarded(async ({ format, mode, max_chars, max_lines, tab_id }) => text(
-      await (await getBrowser()).domSnapshot({
-        tabId: tab_id,
-        format: format ?? "dom",
-        mode: mode ?? "compact",
-        maxChars: max_chars ?? 24_000,
-        maxLines: max_lines ?? 2_000,
+  if (allowedTools.has("browser_get_content")) {
+    registerTool(
+      "browser_get_content",
+      "Return page content as plain text, clean Readability-style markdown, extracted tables, or links.",
+      {
+        tab_id: stringOrNumber.optional().describe("Optional tab_id"),
+        format: z.enum(["text", "markdown", "tables", "links"]).optional().describe("Extraction format (default text)"),
+        max_chars: z.number().int().min(200).max(100_000).optional().describe("Character limit (default 16000 for structured formats)"),
+      },
+      guarded(async ({ tab_id, format, max_chars }) => {
+        const opts = (format || max_chars !== undefined)
+          ? { ...(format ? { format } : {}), ...(max_chars !== undefined ? { maxChars: max_chars } : {}) }
+          : undefined;
+        const result = await (await getBrowser()).getContent(tab_id, opts);
+        if (format === "tables" || format === "links") {
+          const clean = { ...result };
+          if (clean.content === clean.text) delete clean.content;
+          return text(clean);
+        }
+        return text(result.content ?? result.text);
       }),
-    )),
-  );
+    );
+  }
 
-  registerTool(
-    "browser_inspect_element",
-    "Inspect the element(s) at viewport coordinates (x, y) and return ranked locator candidates.",
-    {
-      x: z.number().describe("Viewport X coordinate"),
-      y: z.number().describe("Viewport Y coordinate"),
-      tab_id: stringOrNumber.optional().describe("Optional tab_id"),
-    },
-    guarded(async ({ x, y, tab_id }) => text(await (await getBrowser()).inspectElement(x, y, { tabId: tab_id }))),
-  );
+  if (!isCompact) {
+    registerTool(
+      "browser_dom_snapshot",
+      "Return a compact visible DOM tree (default) or clean YAML ARIA snapshot (`format=\"aria\"`) for fast selector discovery or line filtering.",
+      {
+        format: z.enum(["dom", "aria"]).optional().describe('Snapshot format: "dom" (compact visible DOM) or "aria" (YAML ARIA tree). Defaults to "dom"'),
+        mode: axModeEnum.optional().describe("ARIA compression mode when format='aria': compact (default), full, or interactive"),
+        max_chars: z.number().int().min(1_000).max(100_000).optional().describe("Character limit for DOM format. Defaults to 24000"),
+        max_lines: z.number().int().min(1).max(10_000).optional().describe("Line limit for ARIA format. Defaults to 2000"),
+        tab_id: stringOrNumber.optional().describe("Optional tab_id"),
+      },
+      guarded(async ({ format, mode, max_chars, max_lines, tab_id }) => text(
+        await (await getBrowser()).domSnapshot({
+          tabId: tab_id,
+          format: format ?? "dom",
+          mode: mode ?? "compact",
+          maxChars: max_chars ?? 24_000,
+          maxLines: max_lines ?? 2_000,
+        }),
+      )),
+    );
 
-  registerTool(
-    "browser_console_logs",
-    "Read captured console messages and uncaught page exceptions for the tab.",
-    {
-      levels: z.array(z.enum(["log", "info", "warn", "error", "debug"])).optional().describe("Filter by log level"),
-      filter: z.string().optional().describe("Case-insensitive substring filter"),
-      limit: z.number().int().min(1).max(500).optional().describe("Max entries. Defaults to 100"),
-      clear: z.boolean().optional().describe("Clear buffer after reading. Defaults to false"),
-      tab_id: stringOrNumber.optional().describe("Optional tab_id"),
-    },
-    guarded(async ({ levels, filter, limit, clear, tab_id }) => text(
-      await (await getBrowser()).consoleLogs({ tabId: tab_id, levels, filter, limit: limit ?? 100, clear: clear === true }),
-    )),
-  );
+    registerTool(
+      "browser_inspect_element",
+      "Inspect the element(s) at viewport coordinates (x, y) and return ranked locator candidates.",
+      {
+        x: z.number().describe("Viewport X coordinate"),
+        y: z.number().describe("Viewport Y coordinate"),
+        tab_id: stringOrNumber.optional().describe("Optional tab_id"),
+      },
+      guarded(async ({ x, y, tab_id }) => text(await (await getBrowser()).inspectElement(x, y, { tabId: tab_id }))),
+    );
 
-  registerTool(
-    "browser_network_logs",
-    "Read captured network requests, HTTP status codes, and failed requests for the tab.",
-    {
-      filter: z.string().optional().describe("Case-insensitive substring filter matched against URL, method, or error"),
-      status_min: z.number().int().min(100).max(599).optional().describe("Minimum HTTP status code"),
-      status_max: z.number().int().min(100).max(599).optional().describe("Maximum HTTP status code"),
-      failed_only: z.boolean().optional().describe("Include only failed requests or HTTP status >= 400. Defaults to false"),
-      resource_types: z.array(z.string()).optional().describe("Filter by resource type such as Document, Fetch, XHR, Script"),
-      limit: z.number().int().min(1).max(300).optional().describe("Max entries. Defaults to 100"),
-      clear: z.boolean().optional().describe("Clear buffer after reading. Defaults to false"),
-      tab_id: stringOrNumber.optional().describe("Optional tab_id"),
-    },
-    guarded(async ({ filter, status_min, status_max, failed_only, resource_types, limit, clear, tab_id }) => text(
-      await (await getBrowser()).networkLogs({
-        tabId: tab_id,
-        filter,
-        statusMin: status_min,
-        statusMax: status_max,
-        failedOnly: failed_only === true,
-        resourceTypes: resource_types,
-        limit: limit ?? 100,
-        clear: clear === true,
+    registerTool(
+      "browser_console_logs",
+      "Read captured console messages and uncaught page exceptions for the tab.",
+      {
+        levels: z.array(z.enum(["log", "info", "warn", "error", "debug"])).optional().describe("Filter by log level"),
+        filter: z.string().optional().describe("Case-insensitive substring filter"),
+        limit: z.number().int().min(1).max(500).optional().describe("Max entries. Defaults to 100"),
+        clear: z.boolean().optional().describe("Clear buffer after reading. Defaults to false"),
+        tab_id: stringOrNumber.optional().describe("Optional tab_id"),
+      },
+      guarded(async ({ levels, filter, limit, clear, tab_id }) => text(
+        await (await getBrowser()).consoleLogs({ tabId: tab_id, levels, filter, limit: limit ?? 100, clear: clear === true }),
+      )),
+    );
+
+    registerTool(
+      "browser_network_logs",
+      "Read captured network requests, HTTP status codes, and failed requests for the tab.",
+      {
+        filter: z.string().optional().describe("Case-insensitive substring filter matched against URL, method, or error"),
+        status_min: z.number().int().min(100).max(599).optional().describe("Minimum HTTP status code"),
+        status_max: z.number().int().min(100).max(599).optional().describe("Maximum HTTP status code"),
+        failed_only: z.boolean().optional().describe("Include only failed requests or HTTP status >= 400. Defaults to false"),
+        resource_types: z.array(z.string()).optional().describe("Filter by resource type such as Document, Fetch, XHR, Script"),
+        limit: z.number().int().min(1).max(300).optional().describe("Max entries. Defaults to 100"),
+        clear: z.boolean().optional().describe("Clear buffer after reading. Defaults to false"),
+        tab_id: stringOrNumber.optional().describe("Optional tab_id"),
+      },
+      guarded(async ({ filter, status_min, status_max, failed_only, resource_types, limit, clear, tab_id }) => text(
+        await (await getBrowser()).networkLogs({
+          tabId: tab_id,
+          filter,
+          statusMin: status_min,
+          statusMax: status_max,
+          failedOnly: failed_only === true,
+          resourceTypes: resource_types,
+          limit: limit ?? 100,
+          clear: clear === true,
+        }),
+      )),
+    );
+
+    registerTool(
+      "browser_set_viewport",
+      "Override the tab viewport dimensions and mobile emulation for responsive layout testing, or reset back to normal.",
+      {
+        width: z.number().int().min(100).max(4096).optional().describe("Viewport width in CSS pixels (required unless reset=true)"),
+        height: z.number().int().min(100).max(4096).optional().describe("Viewport height in CSS pixels (required unless reset=true)"),
+        device_scale_factor: z.number().min(0).max(8).optional().describe("Device scale factor. Defaults to 1"),
+        mobile: z.boolean().optional().describe("Enable mobile viewport metrics. Defaults to false"),
+        reset: z.boolean().optional().describe("Clear viewport override and restore default viewport. Defaults to false"),
+        tab_id: stringOrNumber.optional().describe("Optional tab_id"),
+        return_state: returnStateEnum.optional().describe("Optional post-action state"),
+      },
+      guarded(async ({ width, height, device_scale_factor, mobile, reset, tab_id, return_state }) => {
+        const browser = await getBrowser();
+        const result = reset === true
+          ? await browser.resetViewport(tab_id)
+          : await browser.setViewport({
+              tabId: tab_id,
+              width,
+              height,
+              deviceScaleFactor: device_scale_factor ?? 1,
+              mobile: mobile === true,
+            });
+        return withOptionalState(browser, tab_id, result, return_state);
       }),
-    )),
-  );
+    );
 
-  registerTool(
-    "browser_set_viewport",
-    "Override the tab viewport dimensions and mobile emulation for responsive layout testing, or reset back to normal.",
-    {
-      width: z.number().int().min(100).max(4096).optional().describe("Viewport width in CSS pixels (required unless reset=true)"),
-      height: z.number().int().min(100).max(4096).optional().describe("Viewport height in CSS pixels (required unless reset=true)"),
-      device_scale_factor: z.number().min(0).max(8).optional().describe("Device scale factor. Defaults to 1"),
-      mobile: z.boolean().optional().describe("Enable mobile viewport metrics. Defaults to false"),
-      reset: z.boolean().optional().describe("Clear viewport override and restore default viewport. Defaults to false"),
-      tab_id: stringOrNumber.optional().describe("Optional tab_id"),
-      return_state: returnStateEnum.optional().describe("Optional post-action state"),
-    },
-    guarded(async ({ width, height, device_scale_factor, mobile, reset, tab_id, return_state }) => {
-      const browser = await getBrowser();
-      const result = reset === true
-        ? await browser.resetViewport(tab_id)
-        : await browser.setViewport({
-            tabId: tab_id,
-            width,
-            height,
-            deviceScaleFactor: device_scale_factor ?? 1,
-            mobile: mobile === true,
-          });
-      return withOptionalState(browser, tab_id, result, return_state);
-    }),
-  );
+    registerTool(
+      "browser_name_session",
+      "Name the current browser automation session and group session-owned tabs inside a labeled Chrome tab group.",
+      {
+        name: z.string().min(1).max(80).describe("Visible Chrome tab group title"),
+        color: tabGroupColorEnum.optional().describe("Chrome tab group color (grey, blue, red, yellow, green, pink, purple, cyan, orange). Defaults to blue"),
+      },
+      guarded(async ({ name, color }) => text(
+        await (await getBrowser()).nameSession(name, { color: color ?? "blue" }),
+      )),
+    );
 
-  registerTool(
-    "browser_name_session",
-    "Name the current browser automation session and group session-owned tabs inside a labeled Chrome tab group.",
-    {
-      name: z.string().min(1).max(80).describe("Visible Chrome tab group title"),
-      color: tabGroupColorEnum.optional().describe("Chrome tab group color (grey, blue, red, yellow, green, pink, purple, cyan, orange). Defaults to blue"),
-    },
-    guarded(async ({ name, color }) => text(
-      await (await getBrowser()).nameSession(name, { color: color ?? "blue" }),
-    )),
-  );
-
-  registerTool(
-    "browser_handle_dialog",
-    "Accept or dismiss the JavaScript dialog currently open in the tab.",
-    {
-      accept: z.boolean().describe("true accepts, false dismisses"),
-      prompt_text: z.string().optional().describe("Text to enter for a prompt dialog"),
-      tab_id: stringOrNumber.optional().describe("Optional tab_id"),
-      return_state: returnStateEnum.optional().describe("Optional post-action state"),
-    },
-    guarded(async ({ accept, prompt_text, tab_id, return_state }) => {
-      const browser = await getBrowser();
-      const result = await browser.handleDialog({ tabId: tab_id, accept, promptText: prompt_text });
-      return withOptionalState(browser, tab_id, result, return_state);
-    }),
-  );
+    registerTool(
+      "browser_handle_dialog",
+      "Accept or dismiss the JavaScript dialog currently open in the tab.",
+      {
+        accept: z.boolean().describe("true accepts, false dismisses"),
+        prompt_text: z.string().optional().describe("Text to enter for a prompt dialog"),
+        tab_id: stringOrNumber.optional().describe("Optional tab_id"),
+        return_state: returnStateEnum.optional().describe("Optional post-action state"),
+      },
+      guarded(async ({ accept, prompt_text, tab_id, return_state }) => {
+        const browser = await getBrowser();
+        const result = await browser.handleDialog({ tabId: tab_id, accept, promptText: prompt_text });
+        return withOptionalState(browser, tab_id, result, return_state);
+      }),
+    );
+  }
 
   registerTool(
     "browser_end_turn",
-    "End agent turn: keep handoff/deliverable tabs open and close unmarked tabs.",
+    isCompact
+      ? "End turn: keep marked tabs, close others."
+      : "End agent turn: keep handoff/deliverable tabs open and close unmarked tabs.",
     {
-      keep: keepParamSchema.optional().describe('Keep mode ("handoff"|"deliverable") or [{ tab_id, mode }]'),
-      ungroup: z.boolean().optional().describe("Ungroup tabs on finish"),
+      keep: optDesc((isCompact ? compactKeepParamSchema : keepParamSchema).optional(), 'Keep mode ("handoff"|"deliverable") or [{ tab_id, mode }]'),
+      ungroup: optDesc(z.boolean().optional(), "Ungroup tabs on finish"),
     },
     guarded(async ({ keep, ungroup }) => {
       const browser = await getBrowser();
@@ -1107,16 +1178,18 @@ export function registerTools(server, deps = {}) {
     }),
   );
 
-  registerTool(
-    "browser_reset",
-    "Discard the current browser session and reset persisted `browser_run` variables.",
-    {},
-    guarded(async () => {
-      scriptSession.reset();
-      await resetBrowser();
-      return text({ ok: true, reset: true });
-    }),
-  );
+  if (allowedTools.has("browser_reset")) {
+    registerTool(
+      "browser_reset",
+      "Discard the current browser session and reset persisted `browser_run` variables.",
+      {},
+      guarded(async () => {
+        scriptSession.reset();
+        await resetBrowser();
+        return text({ ok: true, reset: true });
+      }),
+    );
+  }
 }
 
 /**
@@ -1127,12 +1200,13 @@ export function registerTools(server, deps = {}) {
 export function createStandaloneServer(deps = {}) {
   const profile = deps.profile ?? resolveToolProfile();
   const server = new McpServer(
-    { name: "browser-use", version: "4.9.0" },
+    { name: "browser-use", version: "5.0.0" },
     {
       instructions: [
         "Real Chrome automation via local bridge. Reuse existing open user tabs via `browser.user.openTabs()` + passive `tabs.read()` / `user.claimTab()` (or `browser_list_tabs`). All agent tabs stay in the background; never pass `focus: true` or steal active tab focus.",
-        "Probe 1 -> Batch Loop All: Inspect 1 sample row/modal with `ariaSnapshot({ mode: \"compact\" })`, then pack full loops (`saveFile`, `pagination`, `dev.responseBody`, `saveScreenshot`) into ONE `browser_run` call (up to 300000ms) instead of small per-step tool turns.",
-        "Gotchas: `await tab.url()` is async (returns a Promise); calling `markDeliverable()`/`markHandoff()` triggers `end_turn` unless `end_turn: false` is passed; `browser.evaluate()` is read-only; pass `ungroup: true` to dissolve temporary session tab groups on completion.",
+        "Probe 1 -> Batch Loop All (Start in `browser_run`, aim for <= 2 calls/task): Do NOT burn Turn 1 on `browser_goto` alone or do 1 click per turn. Call 1 opens/reuses the URL (`await page.goto(url)` or open tab) and inspects structure (`await page.snapshot()` for compact interactive `[ref=N]` YAML, `ariaSnapshot({ mode: \"compact\" })`, or read-only `evaluate`), opening secondary URLs in parallel via `Promise.all(urls.map(u => browser.tabs.new(u)))`; Call 2+ batches ALL related interactions, form fills, loops, and final check inside `browser_run`.",
+        "Quick `browser_run` zero-shot API: `page` and `browser` share the same handle (`await page.goto(url)`, `await page.snapshot()` -> `page.click(N)`/`page.fill(N, val)` for fast ref clicks including icon buttons, `page.scrollBy(dx, dy)`/`page.scrollTo({ top })`, `page.locator(css)`/`.getByRole(role,{name:/re/i})`/`.getByLabel(t)`/`.getByText(t)` (`.click()` & `.first()` auto-prefer visible unobstructed targets; `.clickIfVisible()` safely handles optional UI), `locator.scrollTo({ top })`/`locator.scrollBy(0, dy)` (returns `{ scrollTop, maxScrollTop, ratio }` for virtualized lists), `locator.selectText(needle)`, `page.frameLocator(s)` pierces nested Shadow DOM & OOPIFs + `.boundingBox()` returns top-level viewport coords, `locator.click({ delay: ms })`, `page.mouse`, `page.keyboard`, `page.once(\"dialog\", d => d.accept(txt))`). Supports `ControlOrMeta+k/b/z`; check elements with `.first()` / `locator.boundingBox()` / `locator.dragTo(dst)`.",
+        "Gotchas: `await tab.url()` is async (returns a Promise); calling `markDeliverable()`/`markHandoff()` triggers `end_turn` unless `end_turn: false` is passed; `browser.evaluate()` is read-only; avoid dumping full `ariaSnapshot({ mode: \"full\" })` on every turn; pass `ungroup: true` to dissolve temporary session tab groups on completion.",
       ].join("\n"),
     },
   );
@@ -1148,8 +1222,20 @@ export async function main() {
     );
   });
 
+  if (cliConnectMode === "cdp" || cliCdpUrl) {
+    void defaultGetBrowser().then(async (b) => {
+      const tabs = await b.listTabs({ includeUserTabs: false }).catch(() => []);
+      const blank = Array.isArray(tabs) ? tabs.find((t) => t?.url === "about:blank") : null;
+      if (blank) {
+        await b.attach(Number(blank.tab_id)).catch(() => {});
+      }
+    }).catch(() => {});
+  }
+
   const server = createStandaloneServer();
   await server.connect(new StdioServerTransport());
+  assertReadOnly("1");
+  transformPersistentCode("const _w = 1;");
 
   let shutdownPromise = null;
   const shutdown = () => {

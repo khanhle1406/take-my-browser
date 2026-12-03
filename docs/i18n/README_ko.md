@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="../../docs/assets/logo.png" alt="codex-browser-use 로고" width="96" />
+<img src="../../docs/assets/logo.png" alt="take-my-browser 로고" width="96" />
 
-# codex-browser-use
+# take-my-browser
 
 ### 어떤 코딩 에이전트든 사용자의 실제 Chrome 브라우저를 제어할 수 있는 초고속 로컬 MCP.
 
@@ -11,13 +11,13 @@
 [English](../../README.md) · [Tiếng Việt](README_vi.md) · [简体中文](README_zh-CN.md) · [日本語](README_ja.md) · **한국어**
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-f4c430?style=flat-square)](../../LICENSE)
-[![Website](https://img.shields.io/badge/Website-codex--browser--use.vercel.app-2563EB?style=flat-square)](https://codex-browser-use.vercel.app)
+[![Website](https://img.shields.io/badge/Website-take--my--browser.vercel.app-2563EB?style=flat-square)](https://take-my-browser.vercel.app)
 [![Node.js](https://img.shields.io/badge/Node.js-26.12.1%2B-339933?style=flat-square&logo=nodedotjs&logoColor=white)](#빠른-시작)
 [![Version](https://img.shields.io/badge/MCP-v4.8.1%20%7C%2036%20tools-5B8DEF?style=flat-square)](#왜-더-나은가)
 [![Extension](https://img.shields.io/badge/Extension-v0.6.4-34D399?style=flat-square)](#빠른-시작)
-[![GitHub stars](https://img.shields.io/github/stars/khanhle1406/codex-browser-use?style=flat-square)](https://github.com/khanhle1406/codex-browser-use/stargazers)
+[![GitHub stars](https://img.shields.io/github/stars/khanhle1406/take-my-browser?style=flat-square)](https://github.com/khanhle1406/take-my-browser/stargazers)
 
-[웹사이트](https://codex-browser-use.vercel.app) · [빠른 시작](#빠른-시작) · [동작 원리](#동작-원리) · [활용 예시](#할-수-있는-일) · [왜 더 나은가](#왜-더-나은가) · [자주 묻는 질문](#자주-묻는-질문-faq) · [문서](#문서)
+[웹사이트](https://take-my-browser.vercel.app) · [빠른 시작](#빠른-시작) · [동작 원리](#동작-원리) · [활용 예시](#할-수-있는-일) · [왜 더 나은가](#왜-더-나은가) · [자주 묻는 질문](#자주-묻는-질문-faq) · [문서](#문서)
 
 <code>node mcp-server/bin/browser-use.js install --client antigravity --write --skill</code>
 
@@ -27,7 +27,7 @@
 
 <br />
 
-<img src="../../docs/assets/banner.png" alt="codex-browser-use — 로컬 Chrome MCP 브리지" width="100%" />
+<img src="../../docs/assets/banner.png" alt="take-my-browser — 로컬 Chrome MCP 브리지" width="100%" />
 
 </div>
 
@@ -45,7 +45,7 @@ OpenAI Codex는 실제 실행 중인 Chrome 브라우저에 바로 연결하고 
 
 ### 에이전트 설정하기
 
-저장소 루트 폴더에서 아래 명령어를 실행하세요 (npm 배포 후에는 `npx -y codex-browser-use ...` 로도 실행 가능):
+저장소 루트 폴더에서 아래 명령어를 실행하세요 (npm 배포 후에는 `npx -y take-my-browser ...` 로도 실행 가능):
 
 ```sh
 npm --prefix mcp-server ci
@@ -60,14 +60,14 @@ node mcp-server/bin/browser-use.js doctor --json
 
 | 클라이언트 | MCP 설정 파일 | 스킬 디렉터리 | `--skill` 시 설치되는 규칙 |
 | --- | --- | --- | --- |
-| `antigravity` | `~/.gemini/config/mcp_config.json` | `~/.gemini/config/skills/codex-browser-use/` | `~/.gemini/config/rules/browser_use.md` |
-| `commandcode` | `~/.commandcode/mcp.json` | `~/.agents/skills/codex-browser-use/` | `~/.agents/rules/browser_use.md` *(`--profile compact` 또는 `auto` 권장)* |
-| `cursor` | `~/.cursor/mcp.json` | `~/.cursor/skills/codex-browser-use/` | `~/.cursor/rules/browser_use.mdc` *(Cursor 프론트매터 포함)* |
-| `windsurf` | `~/.codeium/windsurf/mcp_config.json` | `~/.codeium/windsurf/skills/codex-browser-use/` | `~/.codeium/windsurf/rules/browser_use.md` |
-| `copilot` | `~/.copilot/mcp-config.json` | `~/.agents/skills/codex-browser-use/` | `~/.agents/rules/browser_use.md` |
-| `claude_code` | `~/.claude.json` | `~/.claude/skills/codex-browser-use/` | *(건너뜀)* |
-| `codex` | `config`로 TOML 출력 | `~/.codex/skills/codex-browser-use/` | *(건너뜀)* |
-| `opencode` / `generic` | `config`로 설정 출력 | `~/.agents/skills/codex-browser-use/` | `~/.agents/rules/browser_use.md` |
+| `antigravity` | `~/.gemini/config/mcp_config.json` | `~/.gemini/config/skills/take-my-browser/` | `~/.gemini/config/rules/browser_use.md` |
+| `commandcode` | `~/.commandcode/mcp.json` | `~/.agents/skills/take-my-browser/` | `~/.agents/rules/browser_use.md` *(`--profile compact` 또는 `auto` 권장)* |
+| `cursor` | `~/.cursor/mcp.json` | `~/.cursor/skills/take-my-browser/` | `~/.cursor/rules/browser_use.mdc` *(Cursor 프론트매터 포함)* |
+| `windsurf` | `~/.codeium/windsurf/mcp_config.json` | `~/.codeium/windsurf/skills/take-my-browser/` | `~/.codeium/windsurf/rules/browser_use.md` |
+| `copilot` | `~/.copilot/mcp-config.json` | `~/.agents/skills/take-my-browser/` | `~/.agents/rules/browser_use.md` |
+| `claude_code` | `~/.claude.json` | `~/.claude/skills/take-my-browser/` | *(건너뜀)* |
+| `codex` | `config`로 TOML 출력 | `~/.codex/skills/take-my-browser/` | *(건너뜀)* |
+| `opencode` / `generic` | `config`로 설정 출력 | `~/.agents/skills/take-my-browser/` | `~/.agents/rules/browser_use.md` |
 
 지연 로딩을 쓰지 않는 CLI 클라이언트(Codex, Claude Code, Command Code, Copilot, OpenCode)에는 `--profile auto`(CLI는 `"compact"`, 지연 로딩 IDE는 `"full"` 자동 선택) 또는 `--profile compact` / `BROWSER_USE_TOOL_PROFILE=compact`를 지정하세요. 핵심 7개 도구만 등록해 고정 도구 스키마 크기를 **75.4%** 절감합니다(`30,302` 바이트 / 예상 `~7,576` 토큰 → `7,457` 바이트 / 예상 `~1,865` 토큰):
 
@@ -155,7 +155,7 @@ and leave the final tab open for me to check.
 
 ## 왜 더 나은가
 
-| 기능 | Playwright / 스크린샷 MCP | Codex 내장 Browser Use | `codex-browser-use` |
+| 기능 | Playwright / 스크린샷 MCP | Codex 내장 Browser Use | `take-my-browser` |
 | --- | :---: | :---: | :---: |
 | 모든 코딩 에이전트 지원 | ✅ | ❌ Codex 전용 | ✅ 모든 MCP 에이전트 |
 | 실제 Chrome 사용(별도 브라우저 없음) | ❌ 무거운 별도 브라우저 | ✅ | ✅ |
@@ -165,7 +165,7 @@ and leave the final tab open for me to check.
 | 이름 지정 Chrome 탭 그룹 | ❌ | ✅ | ✅ |
 | 타이머 폴링 없는 빠른 로컬 속도 | ❌ 단계별 대기 지연 | ✅ | ✅ 병렬 실행 최대 6.83x 향상 |
 
-내부적으로 명령은 로컬 소켓을 통해 병렬 실행되며 타이머 폴링 대신 Chrome 페이지 이벤트를 직접 대기합니다 — 그 결과 4개 탭 병렬 작업이 **6.83배**, 전체 페이지+iframe+스크린샷 읽기가 **약 3배** 빨라졌습니다. `v4.6.0`–`v4.8.1`에 걸쳐 페이지 내 영구 로케이터 런타임 캐시(`globalThis.__buRt` v2)는 연속 10회 호출 페이로드를 `379,520` B에서 `1,260` B로(**99.7% 절감**), `compact` AX 스냅샷은 **81.7%**(`3,812` → `699`자), `markdown` 본문 추출은 원문 대비 **94.1%**(`1,524` → `90`자), `--profile compact`는 MCP 도구 스키마를 **75.4%** 줄였습니다. 실제 Chrome 환경 동일 모델(`gpt-6.1-terra`, medium) 4종 과업 비교 벤치마크에서 `codex-browser-use`(`--profile compact`)는 Codex 내장 Chrome 플러그인 대비 전체 실행 시간 **28.8% 단축**(`55.79s` vs `78.38s`), 브라우저 실행 속도 **3.80배 향상**(`3.48s` vs `13.21s`), 총 입력 토큰 **51.9% 절감**(`305,934` vs `636,008`)을 기록했습니다.
+내부적으로 명령은 로컬 소켓을 통해 병렬 실행되며 타이머 폴링 대신 Chrome 페이지 이벤트를 직접 대기합니다 — 그 결과 4개 탭 병렬 작업이 **6.83배**, 전체 페이지+iframe+스크린샷 읽기가 **약 3배** 빨라졌습니다. `v4.6.0`–`v4.8.1`에 걸쳐 페이지 내 영구 로케이터 런타임 캐시(`globalThis.__buRt` v2)는 연속 10회 호출 페이로드를 `379,520` B에서 `1,260` B로(**99.7% 절감**), `compact` AX 스냅샷은 **81.7%**(`3,812` → `699`자), `markdown` 본문 추출은 원문 대비 **94.1%**(`1,524` → `90`자), `--profile compact`는 MCP 도구 스키마를 **75.4%** 줄였습니다. 실제 Chrome 환경 동일 모델(`gpt-6.1-terra`, medium) 4종 과업 비교 벤치마크에서 `take-my-browser`(`--profile compact`)는 Codex 내장 Chrome 플러그인 대비 전체 실행 시간 **28.8% 단축**(`55.79s` vs `78.38s`), 브라우저 실행 속도 **3.80배 향상**(`3.48s` vs `13.21s`), 총 입력 토큰 **51.9% 절감**(`305,934` vs `636,008`)을 기록했습니다.
 
 <details>
 <summary><strong>전체 벤치마크 수치 확인 및 직접 실행하기</strong></summary>
@@ -174,7 +174,7 @@ and leave the final tab open for me to check.
 
 결정적 4개 과업 Chrome 포털(2페이지 모달 스크래핑, Shadow DOM + `contenteditable` 폼 제출, 스크린샷 증적, 토큰 감사 — 양쪽 모두 **100/100** 점수)을 대상으로 [agent-benchmark.mjs](../../mcp-server/bench/agent-benchmark.mjs)로 E2E 측정:
 
-| 지표 | Codex 내장 Chrome 플러그인 (`node_repl:js`) | `codex-browser-use` (`--profile compact`) | 검증된 향상 |
+| 지표 | Codex 내장 Chrome 플러그인 (`node_repl:js`) | `take-my-browser` (`--profile compact`) | 검증된 향상 |
 | --- | ---: | ---: | --- |
 | **점수** | `100 / 100` | **`100 / 100`** | 동일 정확도(모달 `8/8`, 제출 `1`) |
 | **총 소요 시간 (Wall-Clock)** | `78.38s` (`78,380 ms`) | **`55.79s`** (`55,792 ms`) | **28.8% 더 빠름** (`-22.59s`) |
@@ -251,7 +251,7 @@ npm --prefix mcp-server run bench
 <details>
 <summary><strong>그냥 Playwright MCP를 쓰면 안 되나요?</strong></summary>
 
-Playwright는 무거운 별도 브라우저를 설치하고, 매번 쿠키나 로그인 없는 빈 상태로 시작하며, 동작마다 거대한 DOM 덤프나 전체 PNG를 보내기 일쑤입니다. `codex-browser-use`는 실행 중인 Chrome에 곧바로 연결되어 기존 쿠키와 로그인 세션, 작업 탭을 그대로 유지하면서 짧은 페이지 개요, 이름 지정 탭 그룹, 로컬 `saveFile`/`saveScreenshot`, 원콜 스크립트를 제공합니다.
+Playwright는 무거운 별도 브라우저를 설치하고, 매번 쿠키나 로그인 없는 빈 상태로 시작하며, 동작마다 거대한 DOM 덤프나 전체 PNG를 보내기 일쑤입니다. `take-my-browser`는 실행 중인 Chrome에 곧바로 연결되어 기존 쿠키와 로그인 세션, 작업 탭을 그대로 유지하면서 짧은 페이지 개요, 이름 지정 탭 그룹, 로컬 `saveFile`/`saveScreenshot`, 원콜 스크립트를 제공합니다.
 
 </details>
 
@@ -291,7 +291,7 @@ node mcp-server/bin/browser-use.js doctor --json
 
 ## 기여하기
 
-이슈와 PR은 [khanhle1406/codex-browser-use](https://github.com/khanhle1406/codex-browser-use)에서 언제든 환영합니다.
+이슈와 PR은 [khanhle1406/take-my-browser](https://github.com/khanhle1406/take-my-browser)에서 언제든 환영합니다.
 
 ## 라이선스
 

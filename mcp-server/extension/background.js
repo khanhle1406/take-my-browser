@@ -86,7 +86,87 @@ function normalizeComparableUrl(rawUrl) {
 /** @param {string|undefined} url @returns {boolean} */
 function isControllableTabUrl(url) {
   if (typeof url !== "string" || !url) return true;
-  return !/^(?:chrome|chrome-extension|chrome-untrusted|devtools|edge|brave|vivaldi|opera|view-source):/iu.test(url.trim());
+  const raw = url.trim();
+  if (raw === "about:blank") return true;
+  if (/^(?:chrome|chrome-extension|chrome-untrusted|devtools|edge|brave|arc|opera|vivaldi|moz-extension|view-source|file|about):/iu.test(raw)) {
+    return false;
+  }
+  if (/^https:\/\/(?:chromewebstore\.google\.com\/|chrome\.google\.com\/webstore|microsoftedge\.microsoft\.com\/addons|addons\.opera\.com\/|addons\.mozilla\.org\/)/iu.test(raw)) {
+    return false;
+  }
+  return true;
+}
+
+const CDP_DENIED_METHODS = new Set([
+  "Network.getAllCookies",
+  "Network.getCookies",
+  "Network.setCookie",
+  "Network.setCookies",
+  "Network.deleteCookies",
+  "Network.clearBrowserCookies",
+  "Network.clearBrowserCache",
+  "Network.loadNetworkResource",
+  "Target.attachToBrowserTarget",
+  "Target.createBrowserContext",
+  "Target.disposeBrowserContext",
+  "Target.exposeDevToolsProtocol",
+  "Target.setRemoteLocations",
+]);
+
+const CDP_DENIED_DOMAINS = new Set([
+  "Storage",
+  "IndexedDB",
+  "CacheStorage",
+  "DOMStorage",
+]);
+
+const KNOWN_BLOCKING_EXTENSIONS = {
+  aeblfdkhhhdcdjpifhhbdiojplfjncoa: "1Password",
+  nngceckbapebfimnlniiiahkandclblb: "Bitwarden",
+  hdokiejnpimakedhajhdlcegeplioahd: "LastPass",
+  fdjamakpfbbddfjaooikfcpapjohcfmg: "Dashlane",
+  kbfnbcaeplbcioakkpcpgfkobkghlhen: "Grammarly",
+};
+
+const REPLAYABLE_SETUP_METHODS = new Set([
+  "Emulation.setFocusEmulationEnabled",
+  "Page.enable",
+  "Page.setLifecycleEventsEnabled",
+  "Page.setInterceptFileChooserDialog",
+  "Page.setBypassCSP",
+  "Network.enable",
+  "Network.setExtraHTTPHeaders",
+  "Network.setCacheDisabled",
+  "Network.setBypassServiceWorker",
+  "Network.emulateNetworkConditions",
+  "Network.setUserAgentOverride",
+  "Security.setIgnoreCertificateErrors",
+  "Target.setAutoAttach",
+]);
+
+const MAX_REATTACHES_PER_WINDOW = 5;
+const REATTACH_WINDOW_MS = 5000;
+const INPUT_COMMAND_TIMEOUT_MS = 5000;
+
+/** @param {string} cdpMethod @param {boolean} allowStorageCdp @returns {string|null} */
+function getDeniedCdpMessage(cdpMethod, allowStorageCdp) {
+  if (typeof cdpMethod !== "string" || !cdpMethod || allowStorageCdp) return null;
+  const domain = cdpMethod.split(".")[0];
+  if (CDP_DENIED_METHODS.has(cdpMethod) || CDP_DENIED_DOMAINS.has(domain)) {
+    return "CDP policy blocks " + cdpMethod + ": cross-site cookies, storage, and global browser targets are disabled by default";
+  }
+  return null;
+}
+
+/** @param {unknown} rawMsg @returns {string|null} */
+function formatAttachBlockingHint(rawMsg) {
+  const msg = String(rawMsg || "");
+  for (const [extId, label] of Object.entries(KNOWN_BLOCKING_EXTENSIONS)) {
+    if (msg.includes(extId)) {
+      return label + " (" + extId + ") injected a privileged frame blocking debugger attachment; dismiss the inline popup and retry.";
+    }
+  }
+  return null;
 }
 
 /** @returns {boolean} */
@@ -250,8 +330,14 @@ function connect() {
   /** @type {"fast"|"smooth"|"off"} */
   let cursorMode = "fast";
   let allowTabFocus = false;
+  let allowStorageCdp = false;
   let moveSeq = 0;
   let disconnected = false;
+  /** @type {Map<number, Promise<unknown>>} */
+  const tabInputQueues = new Map();
+  let tabGroupQueue = Promise.resolve();
+  /** @type {Map<number, {setup:Map<string,{method:string,params:object}>, reattachTimes:number[], reattaching:boolean}>} */
+  const tabReattachStates = new Map();
   /** @type {Map<number, {current:{tabId:number,wasUserTab:boolean}|null, previous:{tabId:number,wasUserTab:boolean}|null, recent:Array<{tabId:number,wasUserTab:boolean}>}>} */
   const windowActiveHistory = new Map();
   /** @type {Set<number>} */
@@ -677,6 +763,8 @@ function connect() {
     lastAxNotifyAt.delete(id);
     newlyCreatedPopups.delete(id);
     restoringFocus.delete(id);
+    tabInputQueues.delete(id);
+    tabReattachStates.delete(id);
     if (activeVisualTabId === id) activeVisualTabId = null;
     for (const hist of windowActiveHistory.values()) {
       if (hist.current?.tabId === id) hist.current = null;
@@ -760,7 +848,88 @@ function connect() {
     return {id: gid, collapsed: false};
   }
 
-  /** @param {{method:string,tabId?:number,details?:{method:string,params:object,childSession?:string,url?:string,tabIds?:number[],title?:string,color?:string,groupId?:number|null,sessionId?:string,collapsed?:boolean,focus?:boolean,ungroupFinished?:boolean,closeDuplicateDeliverables?:boolean,keepTabIds?:number[],status?:string,x?:number,y?:number,waitForArrival?:boolean}}} request @returns {Promise<unknown>} */
+  /** @template T @param {() => Promise<T>} fn @returns {Promise<T>} */
+  function withTabGroupLock(fn) {
+    const run = async () => await fn();
+    const res = tabGroupQueue.then(run, run);
+    tabGroupQueue = res.catch(() => {});
+    return res;
+  }
+
+  /** @template T @param {number} targetTabId @param {() => Promise<T>} fn @returns {Promise<T>} */
+  function runSerializedInput(targetTabId, fn) {
+    const prev = tabInputQueues.get(targetTabId) ?? Promise.resolve();
+    const next = prev.catch(() => {}).then(fn);
+    tabInputQueues.set(targetTabId, next);
+    void next.finally(() => {
+      if (tabInputQueues.get(targetTabId) === next) tabInputQueues.delete(targetTabId);
+    });
+    return next;
+  }
+
+  /** @template T @param {Promise<T>} promise @param {number} timeoutMs @param {string} msg @returns {Promise<T>} */
+  async function withStrictTimeout(promise, timeoutMs, msg) {
+    if (typeof setTimeout !== "function") return await promise;
+    let timer;
+    const deadline = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(msg)), timeoutMs);
+    });
+    try {
+      return await Promise.race([promise, deadline]);
+    } finally {
+      if (typeof clearTimeout === "function") clearTimeout(timer);
+    }
+  }
+
+  /** @param {number} targetTabId @param {string} cdpMethod @param {object} cdpParams */
+  function recordSetupCommand(targetTabId, cdpMethod, cdpParams) {
+    let state = tabReattachStates.get(targetTabId);
+    if (!state) {
+      state = {setup: new Map(), reattachTimes: [], reattaching: false};
+      tabReattachStates.set(targetTabId, state);
+    }
+    if (cdpMethod === "Network.disable") {
+      state.setup.delete("Network.enable");
+      return;
+    }
+    if (REPLAYABLE_SETUP_METHODS.has(cdpMethod)) {
+      state.setup.set(cdpMethod, {method: cdpMethod, params: {...(cdpParams || {})}});
+    }
+  }
+
+  /** @param {number} targetTabId @returns {Promise<boolean>} */
+  async function attemptSilentReattach(targetTabId) {
+    const state = tabReattachStates.get(targetTabId);
+    if (!state || state.reattaching || disconnected || !owned.has(targetTabId)) return false;
+    const now = Date.now();
+    state.reattachTimes = state.reattachTimes.filter((t) => now - t < REATTACH_WINDOW_MS);
+    if (state.reattachTimes.length >= MAX_REATTACHES_PER_WINDOW) return false;
+    state.reattachTimes.push(now);
+    state.reattaching = true;
+    try {
+      const tab = typeof chrome.tabs?.get === "function" ? await chrome.tabs.get(targetTabId).catch(() => null) : {id: targetTabId};
+      if (!tab || disconnected || !owned.has(targetTabId)) return false;
+      await chrome.debugger.attach({tabId: targetTabId}, "1.3");
+      if (disconnected || !owned.has(targetTabId)) {
+        await chrome.debugger.detach({tabId: targetTabId}).catch(() => {});
+        return false;
+      }
+      attached.add(targetTabId);
+      frames.set(targetTabId, new Map());
+      for (const cmd of state.setup.values()) {
+        await chrome.debugger.sendCommand({tabId: targetTabId}, cmd.method, cmd.params).catch(() => {});
+      }
+      badgeStates.set(targetTabId, "active");
+      void syncTabVisuals(targetTabId).catch(() => {});
+      return true;
+    } catch {
+      return false;
+    } finally {
+      state.reattaching = false;
+    }
+  }
+
+  /** @param {{method:string,tabId?:number,details?:{method:string,params:object,childSession?:string,url?:string,tabIds?:number[],title?:string,color?:string,groupId?:number|null,sessionId?:string,collapsed?:boolean,focus?:boolean,ungroupFinished?:boolean,closeDuplicateDeliverables?:boolean,keepTabIds?:number[],status?:string,x?:number,y?:number,waitForArrival?:boolean,allowStorageCdp?:boolean}}} request @returns {Promise<unknown>} */
   async function handle({method, tabId, details}) {
     if (disconnected) throw new Error("Chrome bridge is disconnected");
     if (method === "createBlankTab") {
@@ -810,7 +979,7 @@ function connect() {
       const tabs = await chrome.tabs.query({});
       const out = [];
       for (const tab of Array.isArray(tabs) ? tabs : []) {
-        if (!Number.isSafeInteger(tab?.id) || tab.incognito === true) continue;
+        if (!Number.isSafeInteger(tab?.id) || tab.incognito === true || tab.discarded === true) continue;
         const candidateUrl = tab.url || tab.pendingUrl || "";
         if (!isControllableTabUrl(candidateUrl)) continue;
         out.push({
@@ -826,7 +995,7 @@ function connect() {
         throw new Error("Chrome tab is unavailable");
       }
       const tab = await chrome.tabs.get(tabId);
-      if (!tab || !Number.isSafeInteger(tab.id) || tab.incognito === true) {
+      if (!tab || !Number.isSafeInteger(tab.id) || tab.incognito === true || tab.discarded === true) {
         throw new Error("Chrome tab is unavailable");
       }
       const candidateUrl = tab.url || tab.pendingUrl || "";
@@ -853,14 +1022,17 @@ function connect() {
       if (typeof details?.allowTabFocus === "boolean") {
         allowTabFocus = details.allowTabFocus;
       }
-      return {ok: true, cursorMode, allowTabFocus};
+      if (typeof details?.allowStorageCdp === "boolean") {
+        allowStorageCdp = details.allowStorageCdp;
+      }
+      return {ok: true, cursorMode, allowTabFocus, allowStorageCdp};
     }
     if (method === "readTabContext") {
       if (!Number.isSafeInteger(tabId) || typeof chrome.tabs?.get !== "function") {
         throw new Error("Chrome tab is unavailable");
       }
       const tab = await chrome.tabs.get(tabId);
-      if (!tab || !Number.isSafeInteger(tab.id) || tab.incognito === true) {
+      if (!tab || !Number.isSafeInteger(tab.id) || tab.incognito === true || tab.discarded === true) {
         throw new Error("Chrome tab is unavailable");
       }
       const candidateUrl = tab.url || tab.pendingUrl || "";
@@ -891,105 +1063,109 @@ function connect() {
       };
     }
     if (method === "groupTabs") {
-      const tabIds = Array.isArray(details?.tabIds) ? details.tabIds : [];
-      if (tabIds.length === 0 || tabIds.some((id) => !Number.isSafeInteger(id) || !owned.has(id))) {
-        throw new Error("Chrome bridge can only group owned session tabs");
-      }
-      if (typeof chrome.tabs?.group !== "function") {
-        return {groupId: null, supported: false};
-      }
-      const title = typeof details?.title === "string" ? details.title.trim().slice(0, 80) : "";
-      const color = TAB_GROUP_COLORS.has(details?.color) ? details.color : undefined;
-      const requestedGroupId = Number.isSafeInteger(details?.groupId) ? details.groupId : null;
-      const sessionId = typeof details?.sessionId === "string" ? details.sessionId : null;
-
-      let targetWindowId = null;
-      let windowTabIds = tabIds;
-      if (typeof chrome.tabs?.get === "function") {
-        const tabObjects = await Promise.all(tabIds.map((id) => chrome.tabs.get(id).catch(() => null)));
-        const firstTab = tabObjects.find((t) => Number.isSafeInteger(t?.windowId)) ?? null;
-        if (firstTab && Number.isSafeInteger(firstTab.windowId)) {
-          targetWindowId = firstTab.windowId;
-          const sameWindow = tabIds.filter((_, idx) => {
-            const wid = tabObjects[idx]?.windowId;
-            return wid === undefined || wid === targetWindowId;
-          });
-          if (sameWindow.length > 0) windowTabIds = sameWindow;
+      return await withTabGroupLock(async () => {
+        const tabIds = Array.isArray(details?.tabIds) ? details.tabIds : [];
+        if (tabIds.length === 0 || tabIds.some((id) => !Number.isSafeInteger(id) || !owned.has(id))) {
+          throw new Error("Chrome bridge can only group owned session tabs");
         }
-      }
+        if (typeof chrome.tabs?.group !== "function") {
+          return {groupId: null, supported: false};
+        }
+        const title = typeof details?.title === "string" ? details.title.trim().slice(0, 80) : "";
+        const color = TAB_GROUP_COLORS.has(details?.color) ? details.color : undefined;
+        const requestedGroupId = Number.isSafeInteger(details?.groupId) ? details.groupId : null;
+        const sessionId = typeof details?.sessionId === "string" ? details.sessionId : null;
 
-      let existingGroup = null;
-      if (requestedGroupId !== null) {
-        existingGroup = await getAliveGroup(requestedGroupId, targetWindowId);
-      }
-      if (!existingGroup && sessionId && sessionGroups.has(sessionId)) {
-        existingGroup = await getAliveGroup(sessionGroups.get(sessionId), targetWindowId);
-        if (!existingGroup) sessionGroups.delete(sessionId);
-      }
-      if (!existingGroup && title && typeof chrome.tabGroups?.query === "function") {
-        const groups = await chrome.tabGroups.query(targetWindowId !== null ? {windowId: targetWindowId} : {}).catch(() => []);
-        const want = title.toLowerCase();
-        for (const g of Array.isArray(groups) ? groups : []) {
-          if ((g?.title || "").trim().toLowerCase() !== want) continue;
-          const reservedByOther = [...sessionGroups.entries()].some(([sid, gid]) => gid === g.id && sid !== sessionId);
-          if (!reservedByOther) {
-            existingGroup = g;
-            break;
+        let targetWindowId = null;
+        let windowTabIds = tabIds;
+        if (typeof chrome.tabs?.get === "function") {
+          const tabObjects = await Promise.all(tabIds.map((id) => chrome.tabs.get(id).catch(() => null)));
+          const firstTab = tabObjects.find((t) => Number.isSafeInteger(t?.windowId)) ?? null;
+          if (firstTab && Number.isSafeInteger(firstTab.windowId)) {
+            targetWindowId = firstTab.windowId;
+            const sameWindow = tabIds.filter((_, idx) => {
+              const wid = tabObjects[idx]?.windowId;
+              return wid === undefined || wid === targetWindowId;
+            });
+            if (sameWindow.length > 0) windowTabIds = sameWindow;
           }
         }
-      }
 
-      const targetGroupId = existingGroup ? existingGroup.id : null;
-      let groupId;
-      if (targetGroupId !== null) {
-        try {
-          groupId = await chrome.tabs.group({groupId: targetGroupId, tabIds: windowTabIds});
-        } catch {
-          groupId = await chrome.tabs.group({tabIds: windowTabIds});
+        let existingGroup = null;
+        if (requestedGroupId !== null) {
+          existingGroup = await getAliveGroup(requestedGroupId, targetWindowId);
         }
-      } else {
-        groupId = await chrome.tabs.group({tabIds: windowTabIds});
-      }
-
-      if (Number.isSafeInteger(groupId)) {
-        agentGroups.add(groupId);
-        if (sessionId) sessionGroups.set(sessionId, groupId);
-        if (typeof chrome.tabGroups?.update === "function") {
-          const updateProps = {};
-          if (title) updateProps.title = title;
-          if (color) updateProps.color = color;
-          if (typeof details?.collapsed === "boolean") {
-            updateProps.collapsed = details.collapsed;
-          } else {
-            const reusedSame = Boolean(existingGroup && groupId === existingGroup.id);
-            if (reusedSame && existingGroup.collapsed === true) {
-              updateProps.collapsed = false;
-            } else if (!reusedSame && typeof chrome.tabGroups?.get === "function") {
-              const created = await chrome.tabGroups.get(groupId).catch(() => null);
-              if (created?.collapsed === true) updateProps.collapsed = false;
+        if (!existingGroup && sessionId && sessionGroups.has(sessionId)) {
+          existingGroup = await getAliveGroup(sessionGroups.get(sessionId), targetWindowId);
+          if (!existingGroup) sessionGroups.delete(sessionId);
+        }
+        if (!existingGroup && title && typeof chrome.tabGroups?.query === "function") {
+          const groups = await chrome.tabGroups.query(targetWindowId !== null ? {windowId: targetWindowId} : {}).catch(() => []);
+          const want = title.toLowerCase();
+          for (const g of Array.isArray(groups) ? groups : []) {
+            if ((g?.title || "").trim().toLowerCase() !== want) continue;
+            const reservedByOther = [...sessionGroups.entries()].some(([sid, gid]) => gid === g.id && sid !== sessionId);
+            if (!reservedByOther) {
+              existingGroup = g;
+              break;
             }
           }
-          if (Object.keys(updateProps).length > 0) {
-            await chrome.tabGroups.update(groupId, updateProps).catch(() => {});
+        }
+
+        const targetGroupId = existingGroup ? existingGroup.id : null;
+        let groupId;
+        if (targetGroupId !== null) {
+          try {
+            groupId = await chrome.tabs.group({groupId: targetGroupId, tabIds: windowTabIds});
+          } catch {
+            groupId = await chrome.tabs.group({tabIds: windowTabIds});
+          }
+        } else {
+          groupId = await chrome.tabs.group({tabIds: windowTabIds});
+        }
+
+        if (Number.isSafeInteger(groupId)) {
+          agentGroups.add(groupId);
+          if (sessionId) sessionGroups.set(sessionId, groupId);
+          if (typeof chrome.tabGroups?.update === "function") {
+            const updateProps = {};
+            if (title) updateProps.title = title;
+            if (color) updateProps.color = color;
+            if (typeof details?.collapsed === "boolean") {
+              updateProps.collapsed = details.collapsed;
+            } else {
+              const reusedSame = Boolean(existingGroup && groupId === existingGroup.id);
+              if (reusedSame && existingGroup.collapsed === true) {
+                updateProps.collapsed = false;
+              } else if (!reusedSame && typeof chrome.tabGroups?.get === "function") {
+                const created = await chrome.tabGroups.get(groupId).catch(() => null);
+                if (created?.collapsed === true) updateProps.collapsed = false;
+              }
+            }
+            if (Object.keys(updateProps).length > 0) {
+              await chrome.tabGroups.update(groupId, updateProps).catch(() => {});
+            }
           }
         }
-      }
-      return {groupId: Number.isSafeInteger(groupId) ? groupId : null, supported: true};
+        return {groupId: Number.isSafeInteger(groupId) ? groupId : null, supported: true};
+      });
     }
     if (method === "ungroupTabs") {
-      const tabIds = Array.isArray(details?.tabIds) ? details.tabIds : [];
-      if (tabIds.length === 0 || tabIds.some((id) => !Number.isSafeInteger(id) || (!owned.has(id) && !deliveredAgentTabs.has(id)))) {
-        throw new Error("Chrome bridge can only ungroup owned session tabs");
-      }
-      if (typeof chrome.tabs?.ungroup !== "function") {
-        return {ok: true, ungrouped: 0, supported: false};
-      }
-      await chrome.tabs.ungroup(tabIds).catch(() => {});
-      for (const id of tabIds) {
-        const meta = deliveredAgentTabs.get(id);
-        if (meta) meta.groupId = null;
-      }
-      return {ok: true, ungrouped: tabIds.length, supported: true};
+      return await withTabGroupLock(async () => {
+        const tabIds = Array.isArray(details?.tabIds) ? details.tabIds : [];
+        if (tabIds.length === 0 || tabIds.some((id) => !Number.isSafeInteger(id) || (!owned.has(id) && !deliveredAgentTabs.has(id)))) {
+          throw new Error("Chrome bridge can only ungroup owned session tabs");
+        }
+        if (typeof chrome.tabs?.ungroup !== "function") {
+          return {ok: true, ungrouped: 0, supported: false};
+        }
+        await chrome.tabs.ungroup(tabIds).catch(() => {});
+        for (const id of tabIds) {
+          const meta = deliveredAgentTabs.get(id);
+          if (meta) meta.groupId = null;
+        }
+        return {ok: true, ungrouped: tabIds.length, supported: true};
+      });
     }
     if (method === "listTabGroups") {
       if (typeof chrome.tabGroups?.query !== "function") return [];
@@ -1073,6 +1249,12 @@ function connect() {
       const cdpMethod = cmdDetails.method;
       const cdpParams = cmdDetails.params ?? {};
 
+      const denied = getDeniedCdpMessage(cdpMethod, allowStorageCdp);
+      if (denied) throw new Error(denied);
+      if (sessionId === undefined) {
+        recordSetupCommand(targetTabId, cdpMethod, cdpParams);
+      }
+
       if (canMessageTabs() && cursorMode !== "off") {
         if (cdpMethod === "Input.dispatchMouseEvent" && Number.isFinite(cdpParams?.x) && Number.isFinite(cdpParams?.y)) {
           const cx = Number(cdpParams.x);
@@ -1121,7 +1303,13 @@ function connect() {
         }
       }
 
-      const result = await chrome.debugger.sendCommand(target, cdpMethod, cdpParams);
+      const result = cdpMethod.startsWith("Input.")
+        ? await runSerializedInput(targetTabId, () => withStrictTimeout(
+          chrome.debugger.sendCommand(target, cdpMethod, cdpParams),
+          INPUT_COMMAND_TIMEOUT_MS,
+          "Chrome input command timed out (tab may be hidden without focus emulation)",
+        ))
+        : await chrome.debugger.sendCommand(target, cdpMethod, cdpParams);
 
       if (canMessageTabs() && cursorMode !== "off" &&
           (cdpMethod === "Runtime.evaluate" || cdpMethod === "Runtime.callFunctionOn")) {
@@ -1168,6 +1356,8 @@ function connect() {
         forget(tabId);
         return null;
       case "releaseTab": {
+        tabReattachStates.delete(tabId);
+        tabInputQueues.delete(tabId);
         if (attached.has(tabId)) {
           await chrome.debugger.detach({tabId}).catch(() => {});
           attached.delete(tabId);
@@ -1236,22 +1426,35 @@ function connect() {
         return null;
       case "attach":
         if (!attached.has(tabId)) {
-          await chrome.debugger.attach({tabId}, "1.3");
+          try {
+            await chrome.debugger.attach({tabId}, "1.3");
+          } catch (err) {
+            const hint = formatAttachBlockingHint(err?.message || err);
+            if (hint) throw new Error(hint);
+            throw err;
+          }
           if (disconnected || !owned.has(tabId)) {
             await chrome.debugger.detach({tabId});
             throw new Error("Chrome bridge lost the tab during debugger attachment");
           }
           attached.add(tabId);
           frames.set(tabId, new Map());
+          if (!tabReattachStates.has(tabId)) {
+            tabReattachStates.set(tabId, {setup: new Map(), reattachTimes: [], reattaching: false});
+          }
         }
         await Promise.all([
           chrome.debugger.sendCommand({tabId}, "Emulation.setFocusEmulationEnabled", {enabled: true}).catch(() => {}),
           chrome.debugger.sendCommand({tabId}, "Page.enable", {}).catch(() => {}),
         ]);
+        recordSetupCommand(tabId, "Emulation.setFocusEmulationEnabled", {enabled: true});
+        recordSetupCommand(tabId, "Page.enable", {});
         badgeStates.set(tabId, "active");
         void syncTabVisuals(tabId).catch(() => {});
         return null;
       case "detach":
+        tabReattachStates.delete(tabId);
+        tabInputQueues.delete(tabId);
         if (attached.has(tabId)) {
           await chrome.debugger.detach({tabId});
           attached.delete(tabId);
@@ -1448,6 +1651,20 @@ function connect() {
   /** @param {chrome.debugger.Debuggee} source @param {string} reason @returns {void} */
   function onDebuggerDetach(source, reason) {
     frames.delete(source.tabId);
+    if (!attached.delete(source.tabId) || disconnected) return;
+    if (reason !== "canceled_by_user" && reason !== "replaced_with_devtools" && reason !== "target_closed" &&
+        Number.isSafeInteger(source.tabId) && owned.has(source.tabId) && tabReattachStates.has(source.tabId)) {
+      void attemptSilentReattach(source.tabId).then((recovered) => {
+        if (recovered || disconnected) return;
+        if (activeVisualTabId === source.tabId) activeVisualTabId = null;
+        void hideTabCursor(source.tabId);
+        if (badgeStates.get(source.tabId) === "active") {
+          void updateTabFaviconBadge(source.tabId, null);
+        }
+        port.postMessage({event: "onCDPDetach", tabId: source.tabId, params: {tabId: source.tabId, reason}});
+      });
+      return;
+    }
     if (Number.isSafeInteger(source.tabId)) {
       if (activeVisualTabId === source.tabId) activeVisualTabId = null;
       void hideTabCursor(source.tabId);
@@ -1458,8 +1675,11 @@ function connect() {
         owned.delete(source.tabId);
         userOwned.delete(source.tabId);
       }
+      if (reason === "canceled_by_user" || reason === "target_closed") {
+        tabReattachStates.delete(source.tabId);
+        tabInputQueues.delete(source.tabId);
+      }
     }
-    if (!attached.delete(source.tabId) || disconnected) return;
     port.postMessage({event: "onCDPDetach", tabId: source.tabId, params: {tabId: source.tabId, reason}});
   }
 
@@ -1519,6 +1739,8 @@ function connect() {
     agentGroups.clear();
     sessionGroups.clear();
     deliveredAgentTabs.clear();
+    tabInputQueues.clear();
+    tabReattachStates.clear();
     void Promise.allSettled(closing.map((id) => chrome.tabs.remove(id))).then((results) => {
       for (const result of results) {
         if (result.status === "rejected") console.warn("Portable Browser Bridge tab cleanup:", result.reason);

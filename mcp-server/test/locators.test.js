@@ -5,6 +5,7 @@ import { parse } from "acorn";
 import {
   LOCATOR_RUNTIME_VERSION,
   domSnapshotExpression,
+  frameOffsetExpression,
   hitTestFunctionDeclaration,
   inspectElementAtPointExpression,
   locatorExpression,
@@ -570,4 +571,458 @@ test("getByLabel matches only form controls and never matches <label> or nested 
   const checkRes = vm.runInNewContext(locatorExpression('label="Certify"', { mutation: "attr", attrName: "type" }), ctx);
   assert.equal(checkRes.count, 1);
   assert.equal(checkRes.value, "checkbox");
+});
+
+test("locators ignore opacity<0.05, offscreen fixed, and shield-covered honeypots on click while keeping multiple ambiguity on real nodes", () => {
+  const makeBtn = (id, style, rectObj) => ({
+    nodeType: 1,
+    tagName: "BUTTON",
+    id,
+    children: [],
+    childNodes: [],
+    disabled: false,
+    ownerDocument: null,
+    parentElement: null,
+    innerText: "Confirm Purchase",
+    textContent: "Confirm Purchase",
+    _style: { display: "inline-block", visibility: "visible", opacity: "1", position: "static", ...style },
+    _rect: { left: 10, top: 10, width: 120, height: 32, right: 130, bottom: 42, ...rectObj },
+    getRootNode() { return doc; },
+    getAttribute(k) { return k === "id" ? this.id : null; },
+    hasAttribute(k) { return k === "id"; },
+    contains(el) { return el === this; },
+    closest() { return null; },
+    scrollIntoView() {},
+    click() {},
+    getBoundingClientRect() { return this._rect; },
+    matches: (sel) => sel === "button" || sel === 'button:has-text("Confirm Purchase")',
+  });
+  const shield = {
+    nodeType: 1,
+    tagName: "DIV",
+    id: "shield",
+    contains: (el) => el === shield,
+  };
+  const ghost = makeBtn("ghost", { opacity: "0.01" }, { left: 10, top: 10, right: 130, bottom: 42 });
+  const offscreen = makeBtn("offscreen", { position: "fixed" }, { left: -9999, top: 10, right: -9879, bottom: 42 });
+  const covered = makeBtn("covered", {}, { left: 200, top: 10, right: 320, bottom: 42 });
+  const realBtn = makeBtn("real", {}, { left: 400, top: 10, right: 520, bottom: 42 });
+  const allBtns = [ghost, offscreen, covered, realBtn];
+
+  const doc = {
+    body: { nodeType: 1, tagName: "BODY", children: allBtns, ownerDocument: null },
+    documentElement: null,
+    querySelectorAll: () => allBtns,
+    elementFromPoint: (x, y) => {
+      if (x >= 200 && x <= 320 && y >= 10 && y <= 42) return shield;
+      if (x >= 400 && x <= 520 && y >= 10 && y <= 42) return realBtn;
+      return null;
+    },
+  };
+  doc.documentElement = doc.body;
+  for (const b of allBtns) b.ownerDocument = doc;
+
+  const ctx = vm.createContext({
+    document: doc,
+    window: {
+      innerWidth: 1280,
+      innerHeight: 800,
+      getComputedStyle: (el) => el._style,
+    },
+    CSS: { escape: (s) => String(s) },
+    HTMLInputElement: class {},
+    HTMLButtonElement: class {},
+    HTMLSelectElement: class {},
+    HTMLTextAreaElement: class {},
+    ShadowRoot: class {},
+  });
+
+  const single = vm.runInNewContext(locatorExpression("button", { mutation: "click" }), ctx);
+  assert.equal(single.count, 1);
+  assert.ok(single.x >= 400 && single.x <= 520, `expected real button center, got ${single.x}`);
+
+  // When two truly visible & unobstructed buttons match, strict mode still rejects as multiple
+  const realBtn2 = makeBtn("real2", {}, { left: 600, top: 10, right: 720, bottom: 42 });
+  realBtn2.ownerDocument = doc;
+  allBtns.push(realBtn2);
+  doc.elementFromPoint = (x) => {
+    if (x >= 200 && x <= 320) return shield;
+    if (x >= 400 && x <= 520) return realBtn;
+    if (x >= 600 && x <= 720) return realBtn2;
+    return null;
+  };
+  const multi = vm.runInNewContext(locatorExpression("button", { mutation: "click" }), ctx);
+  assert.equal(multi.code, "multiple");
+
+  // Wave 2 regression: mutation="point" (used by BridgeBrowser.locatorClick) must also filter honeypots
+  // while preserving multiple errors when 2 real unobstructed buttons remain.
+  const multiPoint = vm.runInNewContext(locatorExpression("button", { mutation: "point" }), ctx);
+  assert.equal(multiPoint.code, "multiple");
+  allBtns.pop();
+  const singlePoint = vm.runInNewContext(locatorExpression("button", { mutation: "point" }), ctx);
+  assert.equal(singlePoint.count, 1);
+  assert.ok(singlePoint.x >= 400 && singlePoint.x <= 520, `expected real button center for point, got ${singlePoint.x}`);
+});
+
+test("locator selectText selects exact substring in contenteditable and input elements", () => {
+  const ranges = [];
+  const selection = {
+    removeAllRanges() { ranges.length = 0; },
+    addRange(r) { ranges.push(r); },
+  };
+  class FakeHTMLInputElement {
+    constructor(val) {
+      this.nodeType = 1;
+      this.tagName = "INPUT";
+      this.id = "inp";
+      this.value = val;
+      this.children = [];
+      this.childNodes = [];
+      this.selStart = 0;
+      this.selEnd = 0;
+    }
+    getAttribute(k) { return k === "id" ? this.id : null; }
+    hasAttribute(k) { return k === "id"; }
+    matches() { return false; }
+    closest() { return null; }
+    scrollIntoView() {}
+    focus() {}
+    setSelectionRange(s, e) { this.selStart = s; this.selEnd = e; }
+    getBoundingClientRect() { return { left: 10, top: 60, right: 210, bottom: 90, x: 10, y: 60, width: 200, height: 30 }; }
+  }
+  const inp = new FakeHTMLInputElement("hello typo_42 world");
+  const t1 = { nodeType: 3, nodeValue: "Fix " };
+  const t2 = { nodeType: 3, nodeValue: "typo_99 soon" };
+  const ed = {
+    nodeType: 1,
+    tagName: "DIV",
+    id: "ed",
+    textContent: "Fix typo_99 soon",
+    children: [],
+    childNodes: [t1, t2],
+    getAttribute: (k) => (k === "id" ? "ed" : null),
+    hasAttribute: (k) => k === "id",
+    matches: () => false,
+    closest: () => null,
+    scrollIntoView() {},
+    focus() {},
+    getBoundingClientRect: () => ({ left: 10, top: 10, right: 300, bottom: 50, x: 10, y: 10, width: 290, height: 40 }),
+  };
+  const doc = {
+    body: { nodeType: 1, tagName: "BODY", children: [ed, inp] },
+    documentElement: null,
+    querySelectorAll: (css) => (css === "#ed" ? [ed] : (css === "#inp" ? [inp] : [])),
+    elementFromPoint: () => ed,
+    createTreeWalker: () => {
+      const nodes = [t1, t2];
+      let idx = -1;
+      return { nextNode: () => (++idx < nodes.length ? nodes[idx] : null) };
+    },
+    createRange: () => ({
+      startContainer: null,
+      startOffset: 0,
+      endContainer: null,
+      endOffset: 0,
+      setStart(n, o) { this.startContainer = n; this.startOffset = o; },
+      setEnd(n, o) { this.endContainer = n; this.endOffset = o; },
+      selectNodeContents() {},
+    }),
+  };
+  doc.documentElement = doc.body;
+  const win = {
+    innerWidth: 1280,
+    innerHeight: 800,
+    getComputedStyle: () => ({ display: "block", visibility: "visible", opacity: "1" }),
+    getSelection: () => selection,
+  };
+  doc.defaultView = win;
+  ed.ownerDocument = doc;
+  inp.ownerDocument = doc;
+
+  const ctx = vm.createContext({
+    document: doc,
+    window: win,
+    CSS: { escape: (s) => String(s) },
+    HTMLInputElement: FakeHTMLInputElement,
+    HTMLTextAreaElement: class {},
+    NodeFilter: { SHOW_TEXT: 4 },
+  });
+
+  const edRes = vm.runInNewContext(locatorExpression("css=#ed", { mutation: "selectText", value: "typo_99" }), ctx);
+  assert.equal(edRes.selected, "typo_99");
+  assert.equal(ranges.length, 1);
+  assert.equal(ranges[0].startContainer, t2);
+  assert.equal(ranges[0].startOffset, 0);
+  assert.equal(ranges[0].endOffset, 7);
+
+  const inpRes = vm.runInNewContext(locatorExpression("css=#inp", { mutation: "selectText", value: "typo_42" }), ctx);
+  assert.equal(inpRes.selected, "typo_42");
+  assert.equal(inp.selStart, 6);
+  assert.equal(inp.selEnd, 13);
+});
+
+test("Wave 3 frameOffsetExpression pierces Shadow DOM and preferTrustedInput marks plain text fields", async () => {
+  class FakeShadowRoot {}
+  const iframeEl = {
+    nodeType: 1,
+    tagName: "IFRAME",
+    clientLeft: 2,
+    clientTop: 3,
+    contentDocument: null,
+    getAttribute: (k) => (k === "title" ? "Vault Signer" : null),
+    hasAttribute: (k) => k === "title",
+    matches: (s) => s === "iframe",
+    scrollIntoView() {},
+    getBoundingClientRect: () => ({ left: 120, top: 80, right: 420, bottom: 280, width: 300, height: 200 }),
+  };
+  const shadowHost = {
+    nodeType: 1,
+    tagName: "SECURE-BOX",
+    shadowRoot: Object.assign(new FakeShadowRoot(), {
+      nodeType: 11,
+      children: [iframeEl],
+      querySelectorAll: (s) => (s === "iframe" ? [iframeEl] : []),
+    }),
+    getAttribute: () => null,
+    hasAttribute: () => false,
+    matches: () => false,
+  };
+  const textIn = {
+    nodeType: 1,
+    tagName: "INPUT",
+    id: "code",
+    value: "old",
+    focused: false,
+    selRange: null,
+    children: [],
+    childNodes: [],
+    getAttribute: (k) => (k === "type" ? "text" : (k === "id" ? "code" : null)),
+    hasAttribute: (k) => k === "type" || k === "id",
+    matches: () => false,
+    closest: () => null,
+    scrollIntoView() {},
+    focus() { this.focused = true; },
+    setSelectionRange(s, e) { this.selRange = [s, e]; },
+    getBoundingClientRect: () => ({ left: 20, top: 30, right: 140, bottom: 54, x: 20, y: 30, width: 120, height: 24 }),
+  };
+  const bodyEl = { nodeType: 1, tagName: "BODY", children: [shadowHost, textIn], childNodes: [shadowHost, textIn] };
+  const doc = {
+    body: bodyEl,
+    documentElement: bodyEl,
+    children: [bodyEl],
+    querySelectorAll: (s) => (s === "#code" ? [textIn] : []),
+    createTreeWalker: (scope) => {
+      const nodes = scope === doc ? [shadowHost] : [];
+      let idx = -1;
+      return { nextNode: () => (++idx < nodes.length ? nodes[idx] : null) };
+    },
+    elementFromPoint: () => textIn,
+  };
+  shadowHost.shadowRoot.ownerDocument = doc;
+  textIn.ownerDocument = doc;
+  const ctx = vm.createContext({
+    document: doc,
+    window: {
+      innerWidth: 1280,
+      innerHeight: 800,
+      scrollX: 10,
+      scrollY: 25,
+      getComputedStyle: () => ({ display: "block", visibility: "visible", opacity: "1" }),
+    },
+    CSS: { escape: (s) => String(s) },
+    ShadowRoot: FakeShadowRoot,
+    NodeFilter: { SHOW_ELEMENT: 1 },
+    HTMLInputElement: class {},
+    HTMLTextAreaElement: class {},
+    HTMLSelectElement: class {},
+    HTMLButtonElement: class {},
+    MutationObserver: class { observe() {} disconnect() {} },
+    InputEvent: class { constructor(t) { this.type = t; } },
+    Event: class { constructor(t) { this.type = t; } },
+  });
+
+  const offset = vm.runInNewContext(frameOffsetExpression(["iframe"]), ctx);
+  assert.deepEqual({ ...offset }, { ok: true, x: 122, y: 83, scrollX: 10, scrollY: 25 });
+
+  const fillRes = await vm.runInNewContext(
+    locatorExpression("css=#code", { mutation: "fill", value: "654321", preferTrustedInput: true }),
+    ctx,
+  );
+  assert.equal(fillRes.needsTrustedInsert, true);
+  assert.equal(fillRes.hadValue, true);
+  assert.equal(textIn.focused, true);
+  assert.deepEqual(textIn.selRange, [0, 3]);
+});
+
+test("Wave 4 hitTestFunctionDeclaration rejects hidden opacity<0.05, offscreen fixed, and detached decoys", () => {
+  const fnExpr = `(${hitTestFunctionDeclaration()})`;
+  const makeNode = (connected, style, rect) => ({
+    nodeType: 1,
+    tagName: "BUTTON",
+    isConnected: connected,
+    _style: { display: "inline-block", visibility: "visible", opacity: "1", position: "static", ...style },
+    _rect: { left: 20, top: 20, right: 120, bottom: 50, width: 100, height: 30, ...rect },
+    getAttribute: () => null,
+    getClientRects() { return [this._rect]; },
+    getBoundingClientRect() { return this._rect; },
+    closest: () => null,
+    getRootNode: () => doc,
+    scrollIntoView() {},
+  });
+  let hitEl = null;
+  const doc = {
+    elementFromPoint: () => hitEl,
+  };
+  const win = {
+    innerWidth: 1280,
+    innerHeight: 800,
+    getComputedStyle: (el) => el._style,
+  };
+  const ElementCtor = class {};
+  const makeBound = (node) => {
+    Object.setPrototypeOf(node, ElementCtor.prototype);
+    node.ownerDocument = { ...doc, defaultView: win };
+    return node;
+  };
+  const ctx = vm.createContext({
+    Element: ElementCtor,
+    Text: class {},
+    ShadowRoot: class {},
+    HTMLInputElement: class {},
+    HTMLButtonElement: class {},
+    HTMLSelectElement: class {},
+    HTMLTextAreaElement: class {},
+    document: doc,
+    window: win,
+  });
+  const callHit = (node) => vm.runInNewContext(`(${fnExpr}).call(target)`, Object.assign(ctx, { target: node }));
+
+  const detached = makeBound(makeNode(false, {}, {}));
+  assert.deepEqual({ ...callHit(detached) }, { unpositioned: true, hitsTarget: false, hitTag: "detached", reason: "detached" });
+
+  const ghost = makeBound(makeNode(true, { opacity: "0.01" }, {}));
+  assert.deepEqual({ ...callHit(ghost) }, { hitsTarget: false, hitTag: "hidden", reason: "hidden" });
+
+  const offscreen = makeBound(makeNode(true, { position: "fixed" }, { left: -9999, right: -9899 }));
+  const offRes = { ...callHit(offscreen) };
+  assert.equal(offRes.hitsTarget, false);
+  assert.equal(offRes.reason, "offscreen");
+
+  const realBtn = makeBound(makeNode(true, {}, {}));
+  hitEl = realBtn;
+  const realRes = { ...callHit(realBtn) };
+  assert.equal(realRes.hitsTarget, true);
+  assert.deepEqual({ ...realRes.point }, { x: 70, y: 35 });
+});
+
+test("Wave 5 scrollTo/scrollBy dispatches scroll events with ratio and __buChurn syncs imminent rebuild ticks", async () => {
+  let scrollEvCount = 0;
+  const listEl = {
+    nodeType: 1,
+    tagName: "DIV",
+    id: "scroller",
+    scrollTop: 0,
+    scrollLeft: 0,
+    scrollHeight: 3200,
+    clientHeight: 360,
+    children: [],
+    childNodes: [],
+    _style: { display: "block", visibility: "visible", opacity: "1" },
+    _rect: { left: 10, top: 10, right: 610, bottom: 370, width: 600, height: 360 },
+    getAttribute: (k) => (k === "id" ? "scroller" : null),
+    hasAttribute: (k) => k === "id",
+    matches: (s) => s === "#scroller",
+    closest: () => null,
+    scrollIntoView() {},
+    getBoundingClientRect() { return this._rect; },
+    dispatchEvent(ev) { if (ev?.type === "scroll") scrollEvCount += 1; },
+  };
+  let parentRebuildCount = 0;
+  const churnParent = { nodeType: 1, tagName: "DIV", id: "mount" };
+  const btn = {
+    nodeType: 1,
+    tagName: "BUTTON",
+    id: "confirm",
+    parentElement: churnParent,
+    children: [],
+    childNodes: [],
+    getAttribute: (k) => (k === "id" ? "confirm" : null),
+    hasAttribute: (k) => k === "id",
+    matches: (s) => s === "#confirm",
+    closest: () => null,
+    scrollIntoView() {},
+    getBoundingClientRect: () => ({ left: 50, top: 60, right: 170, bottom: 92, width: 120, height: 32 }),
+  };
+  const bodyEl = { nodeType: 1, tagName: "BODY", children: [listEl, btn] };
+  const doc = {
+    body: bodyEl,
+    documentElement: bodyEl,
+    querySelectorAll: (s) => (s === "#scroller" ? [listEl] : (s === "#confirm" ? [btn] : [])),
+    elementFromPoint: () => btn,
+  };
+  listEl.ownerDocument = doc;
+  btn.ownerDocument = doc;
+
+  let moCallback = null;
+  class FakeMO {
+    constructor(cb) { moCallback = cb; }
+    observe() {}
+    disconnect() {}
+  }
+  const stamps = new WeakMap();
+  const tNow = Date.now();
+  // Simulate 3 prior periodic rebuilds ~200ms apart with next tick due in ~30ms
+  stamps.set(churnParent, [tNow - 570, tNow - 370, tNow - 170]);
+  const listeners = new Set();
+
+  const ctx = vm.createContext({
+    document: doc,
+    window: { innerWidth: 1280, innerHeight: 800, getComputedStyle: () => ({ display: "block", visibility: "visible", opacity: "1" }) },
+    CSS: { escape: (s) => String(s) },
+    Event: class { constructor(t) { this.type = t; } },
+    MutationObserver: FakeMO,
+    HTMLInputElement: class {},
+    HTMLButtonElement: class {},
+    HTMLSelectElement: class {},
+    HTMLTextAreaElement: class {},
+    ShadowRoot: class {},
+    Promise,
+    WeakMap,
+    Set,
+    setTimeout,
+    clearTimeout,
+  });
+
+  // 1. scrollTo & scrollBy update scrollTop, emit scroll events, and compute ratio
+  const r1 = vm.runInNewContext(locatorExpression("css=#scroller", { mutation: "scrollTo", select: { top: 1420 } }), ctx);
+  assert.equal(r1.scrollTop, 1420);
+  assert.equal(r1.maxScrollTop, 2840);
+  assert.equal(r1.ratio, 0.5);
+  assert.equal(scrollEvCount, 1);
+
+  const r2 = vm.runInNewContext(locatorExpression("css=#scroller", { mutation: "scrollBy", select: { deltaY: 1420 } }), ctx);
+  assert.equal(r2.scrollTop, 2840);
+  assert.equal(r2.ratio, 1);
+  assert.equal(scrollEvCount, 2);
+
+  // 2. Installed runtime synchronizes across an imminent periodic rebuild tick when churn is detected
+  vm.runInNewContext(locatorRuntimeInstallExpression(), ctx);
+  assert.equal(typeof moCallback, "function");
+  Object.defineProperty(ctx, "__buChurn", {
+    value: { stamps, listeners, obs: { disconnect() {} } },
+    configurable: true,
+    writable: true,
+  });
+  setTimeout(() => {
+    parentRebuildCount += 1;
+    stamps.get(churnParent).push(Date.now());
+    for (const fn of [...listeners]) fn(churnParent);
+  }, 25);
+
+  const ptPromise = vm.runInNewContext(locatorInvokeExpression("css=#confirm", { mutation: "point" }), ctx);
+  assert.equal(typeof ptPromise?.then, "function", "expected Promise while waiting for imminent rebuild tick");
+  const ptRes = await ptPromise;
+  assert.equal(parentRebuildCount, 1);
+  assert.equal(ptRes.count, 1);
+  assert.equal(ptRes.x, 110);
 });

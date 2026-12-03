@@ -1,25 +1,25 @@
 {
-  "name": "codex-browser-use",
-  "version": "4.9.0",
-  "description": "Fast, token-efficient local MCP server that gives any coding agent your real Chrome browser.",
+  "name": "take-my-browser",
+  "version": "5.0.0",
+  "description": "Give any AI agent your real browser — fast, local, token-efficient MCP server for Chrome, Firefox, and Safari.",
   "type": "module",
   "main": "src/server.js",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/khanhle1406/codex-browser-use.git"
+    "url": "git+https://github.com/khanhle1406/take-my-browser.git"
   },
-  "homepage": "https://codex-browser-use.vercel.app",
+  "homepage": "https://take-my-browser.vercel.app",
   "bugs": {
-    "url": "https://github.com/khanhle1406/codex-browser-use/issues"
+    "url": "https://github.com/khanhle1406/take-my-browser/issues"
   },
-  "keywords": ["codex-browser-use", "browser-use", "browser-automation", "mcp", "mcp-server", "chrome", "claude-code", "cursor", "codex", "antigravity", "windsurf", "accessibility-tree", "agent", "cdp"],
-  "files": ["src", "bin", "extension", "skill", "rules", "README.md", "LICENSE"],
+  "keywords": ["take-my-browser", "browser-use", "browser-automation", "mcp", "mcp-server", "chrome", "claude-code", "cursor", "codex", "antigravity", "windsurf", "accessibility-tree", "agent", "cdp"],
+  "files": ["src", "bin", "extension", "extension-firefox", "skill", "rules", "README.md", "LICENSE"],
   "publishConfig": {
     "access": "public"
   },
   "bin": {
-    "codex-browser-use": "bin/browser-use.js",
+    "take-my-browser": "bin/browser-use.js",
     "browser-use": "bin/browser-use.js"
   },
   "engines": {
@@ -30,9 +30,12 @@
     "prepack": "node scripts/stage-package.mjs pack",
     "postpack": "node scripts/stage-package.mjs clean",
     "test": "node --test test/*.test.js",
-    "lint": "eslint src/*.js bin test",
+    "lint": "eslint src/*.js src/drivers/*.js bin test",
     "bench": "node bench/perf-benchmark.mjs",
-    "bench:agents": "node bench/agent-benchmark.mjs"
+    "bench:agents": "node bench/agent-benchmark.mjs",
+    "bench:arena:engine": "node bench/arena/engine-bench.mjs",
+    "bench:arena:zero": "node bench/arena/zero-llm-bench.mjs",
+    "bench:arena": "node bench/arena/agent-arena.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",

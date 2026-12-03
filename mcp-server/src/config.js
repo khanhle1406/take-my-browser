@@ -147,13 +147,13 @@ export function clientTarget(client, home = homedir()) {
 }
 
 /**
- * Where each client keeps its installed `codex-browser-use` skill markdown.
+ * Where each client keeps its installed `take-my-browser` skill markdown.
  * @param {string} client
  * @param {string} [home]
  * @returns {string}
  */
 export function clientSkillTarget(client, home = homedir()) {
-  const dir = "codex-browser-use";
+  const dir = "take-my-browser";
   switch (normalizeClient(client)) {
     case "antigravity": return path.join(home, ".gemini", "config", "skills", dir, "SKILL.md");
     case "claude_code": return path.join(home, ".claude", "skills", dir, "SKILL.md");

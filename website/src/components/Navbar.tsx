@@ -31,9 +31,9 @@ export function Navbar({ tone, tucked, theme, onToggleTheme }: NavbarProps) {
         className={`nav ${isPaper ? "is-paper" : ""}`}
         data-tucked={tucked ? "true" : undefined}
       >
-        <a href="#top" className="nav-logo" aria-label="codex-browser-use home">
+        <a href="#top" className="nav-logo" aria-label="take-my-browser home">
           <img src="./assets/logo.png" alt="" width={22} height={22} />
-          <span>browser-use</span>
+          <span>take-my-browser</span>
         </a>
 
         <div className="nav-links">
@@ -64,7 +64,7 @@ export function Navbar({ tone, tucked, theme, onToggleTheme }: NavbarProps) {
             target="_blank"
             rel="noopener noreferrer"
             className="nav-gh"
-            aria-label="codex-browser-use repository on GitHub"
+            aria-label="take-my-browser repository on GitHub"
           >
             <GithubLogo size={16} weight="fill" aria-hidden="true" />
             <span>GitHub</span>

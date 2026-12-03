@@ -37,11 +37,20 @@ export interface BeforeAfterStep {
   chipLabel: string;
 }
 
+export interface KeyNumberBar {
+  oursLabel: string;
+  oursPct: number;
+  baseLabel: string;
+  baseName: string;
+}
+
 export interface KeyNumberItem {
   id: string;
   value: string;
   label: string;
   detail: string;
+  bar?: KeyNumberBar;
+  pills?: string[];
 }
 
 export interface InstallMethod {
@@ -58,63 +67,60 @@ export interface FaqItem {
   answer: string;
 }
 
-export const HERO_CLI_COMMAND = "node mcp-server/bin/browser-use.js install --skill";
+export const HERO_CLI_COMMAND = "npx -y take-my-browser install --skill";
 
-export const REPO_URL = "https://github.com/khanhle1406/codex-browser-use";
+export const REPO_URL = "https://github.com/khanhle1406/take-my-browser";
 
 export const HERO_SHOWCASE_TABS: ShowcaseTab[] = [
   {
     id: "live-chrome",
     label: "Live Chrome",
     image: "./assets/hero-live-chrome.jpg",
-    alt: "Real Chrome window showing a clean App QA tab group and a glowing agent pointer near interactive controls",
-    caption: "Runs inside your signed-in Chrome so cookies and sessions stay intact.",
+    alt: "Real Chrome window showing a clean App QA tab group and an agent pointer near interactive controls",
+    caption: "Runs inside your signed-in Chrome. Cookies and sessions stay intact.",
   },
   {
     id: "tab-groups",
     label: "Tab Groups",
     image: "./assets/how-it-works-isolation.png",
     alt: "Colored Chrome Tab Groups keeping personal tabs untouched while isolating agent tabs",
-    caption: "Each agent works inside its own colored Tab Group, separate from your tabs.",
+    caption: "Agent tabs stay in their own colored group. Your tabs stay untouched.",
   },
   {
     id: "one-call",
     label: "One-Call Flow",
     image: "./assets/how-it-works-workflow.png",
     alt: "Workflow diagram showing one script reading updates and acting cleanly",
-    caption: "Handles multi-step clicks, forms and downloads in a single pass.",
+    caption: "Clicks, forms, and exports finish in one single run.",
   },
   {
     id: "architecture",
     label: "Local Bridge",
     image: "./assets/how-it-works-architecture.png",
     alt: "Direct local bridge connecting your coding agent directly to a real Chrome tab",
-    caption: "Runs offline on your computer with zero cloud servers.",
+    caption: "100% local on your machine. Zero cloud servers.",
   },
 ];
 
 export const CLIENT_LOGOS: AgentLogo[] = [
-  { id: "antigravity", name: "Antigravity", url: "https://antigravity.google/" },
   { id: "claude", name: "Claude Code", url: "https://claude.com/product/claude-code" },
   { id: "codex", name: "Codex", url: "https://openai.com/codex/" },
   { id: "cursor", name: "Cursor", url: "https://cursor.com/" },
+  { id: "antigravity", name: "Antigravity", url: "https://antigravity.google/" },
   { id: "windsurf", name: "Windsurf", url: "https://windsurf.com/" },
-  { id: "copilot", name: "Copilot", url: "https://github.com/features/copilot/cli" },
-  { id: "commandcode", name: "Command Code", url: "https://commandcode.ai/" },
-  { id: "opencode", name: "OpenCode", url: "https://opencode.ai/" },
 ];
 
 export const CAPABILITIES_DRUM: CapabilityItem[] = [
-  { id: "real-chrome", title: "Uses your real Chrome", summary: "Keeps your logins and extensions ready" },
-  { id: "stays-signed-in", title: "No cold restarts", summary: "Never downloads an empty second browser" },
-  { id: "leaves-tabs-alone", title: "Leaves your tabs alone", summary: "Works inside colored Tab Groups only" },
-  { id: "clean-page-map", title: "Clean page outline", summary: "Short numbered targets instead of raw HTML" },
-  { id: "one-run", title: "Full flow in one turn", summary: "Clicks, loops and exports in one script" },
-  { id: "parallel-tabs", title: "Opens tabs side by side", summary: "Reads multiple pages at once when needed" },
-  { id: "tricky-forms", title: "Handles rich editors", summary: "Fills modern web apps and file pickers" },
-  { id: "saves-files", title: "Saves output to disk", summary: "Exports clean screenshots and JSON locally" },
-  { id: "pauses-safely", title: "Pauses for logins", summary: "Stops cleanly at 2FA or CAPTCHA prompts" },
-  { id: "open-source", title: "100% local and free", summary: "MIT licensed, zero cloud accounts needed" },
+  { id: "real-chrome", title: "Your real Chrome", summary: "Logins, cookies, and extensions ready" },
+  { id: "stays-signed-in", title: "Zero cold restarts", summary: "No blank Playwright browser downloads" },
+  { id: "leaves-tabs-alone", title: "Isolated tab groups", summary: "Never touches or closes your open tabs" },
+  { id: "clean-page-map", title: "Compact page map", summary: "Numbered controls instead of raw HTML" },
+  { id: "one-run", title: "Full flow in 1 turn", summary: "Clicks, loops, and exports in one call" },
+  { id: "parallel-tabs", title: "Parallel tabs", summary: "Reads up to 10 pages side by side" },
+  { id: "tricky-forms", title: "Modern web apps", summary: "Handles Shadow DOM, modals, and uploads" },
+  { id: "saves-files", title: "Local file output", summary: "Saves screenshots and JSON straight to disk" },
+  { id: "pauses-safely", title: "Safe login handoff", summary: "Pauses cleanly at 2FA or CAPTCHA" },
+  { id: "open-source", title: "Local & MIT free", summary: "Runs offline with zero cloud accounts" },
 ];
 
 export const FEATURE_CARDS: FeatureCardData[] = [
@@ -122,18 +128,18 @@ export const FEATURE_CARDS: FeatureCardData[] = [
     id: "real-chrome",
     label: "Your browser",
     title: "No extra browser to download.",
-    body: "Connects straight to the Chrome you already have open, so your cookies, local accounts and extensions work from the first click.",
-    metaTag: "Zero extra browsers",
+    body: "Connects straight to your open Chrome — cookies, OAuth sessions, and DevTools work from the first click.",
+    metaTag: "Signed-in from click one",
     image: "./assets/how-it-works-architecture.png",
     alt: "Diagram showing an AI agent connecting locally to your running Chrome browser",
     darkArt: true,
   },
   {
     id: "one-run",
-    label: "Built for speed",
+    label: "One continuous call",
     title: "One run instead of twenty turns.",
-    body: "Your agent finishes multi-step flows, waits for pages to settle and saves files in a single script instead of pausing after every action.",
-    metaTag: "One continuous flow",
+    body: "Multi-step clicks, waits, and file exports execute in a single script instead of pausing after every action.",
+    metaTag: "Up to 5 min per run",
     image: "./assets/how-it-works-workflow.png",
     alt: "Illustration of one combined browser run replacing separate slow round-trips",
     flip: true,
@@ -142,16 +148,16 @@ export const FEATURE_CARDS: FeatureCardData[] = [
 
 export const ISOLATION_HIGHLIGHTS = [
   {
-    title: "Named tab groups",
-    body: "Agent tabs sit together under one colored Chrome tab label.",
+    title: "Colored tab groups",
+    body: "Agent tabs stay neatly grouped under one label.",
   },
   {
-    title: "Personal tabs untouched",
-    body: "Your open work stays completely separate and is never closed.",
+    title: "Your tabs stay safe",
+    body: "Personal tabs and windows are never touched.",
   },
   {
-    title: "Safe login handoff",
-    body: "When a sign-in or CAPTCHA appears, it pauses and hands control to you.",
+    title: "Clean 2FA handoff",
+    body: "Pauses automatically when a login or CAPTCHA appears.",
   },
 ];
 
@@ -159,25 +165,25 @@ export const BEFORE_AFTER_STEPS: BeforeAfterStep[] = [
   {
     id: "usual-way",
     title: "The usual way",
-    summary: "Generic browser tools spin up a heavy blank browser that logs you out and dumps raw page code every step.",
+    summary: "Launches a blank browser with no logins and dumps raw HTML every turn.",
     chipLabel: "Before",
   },
   {
     id: "real-chrome",
     title: "Your real Chrome",
-    summary: "Connects straight to your open Chrome with logins kept ready inside a clean colored Tab Group.",
+    summary: "Attaches to your open Chrome inside its own colored Tab Group.",
     chipLabel: "Step 1 of 3",
   },
   {
     id: "clean-outline",
     title: "Clean page outline",
-    summary: "Reads only interactive controls like buttons and inputs, skipping visual clutter and cutting tokens in half.",
+    summary: "Reads only interactive controls, cutting input tokens in half.",
     chipLabel: "Step 2 of 3",
   },
   {
     id: "one-fast-run",
     title: "One fast run",
-    summary: "Finishes multi-page checks, saves results to disk and cleans up its temporary tabs in a single pass.",
+    summary: "Finishes the flow, saves files locally, and closes temp tabs.",
     chipLabel: "Step 3 of 3",
   },
 ];
@@ -185,104 +191,117 @@ export const BEFORE_AFTER_STEPS: BeforeAfterStep[] = [
 export const KEY_NUMBERS: KeyNumberItem[] = [
   {
     id: "speed",
-    value: "3.8x",
+    value: "3.8×",
     label: "Faster browser actions",
-    detail: "Measured on the same AI model completing a real multi-page Chrome workflow.",
+    detail: "Real multi-page Chrome workflow on the same AI model.",
+    bar: {
+      oursLabel: "3.48s",
+      oursPct: 26,
+      baseLabel: "13.21s",
+      baseName: "Baseline",
+    },
   },
   {
     id: "tokens",
-    value: "52%",
+    value: "-52%",
     label: "Fewer tokens used",
-    detail: "Compact page outlines replace bulky HTML dumps and oversized screenshots.",
+    detail: "Compact outlines replace raw HTML dumps and full PNGs.",
+    bar: {
+      oursLabel: "306k",
+      oursPct: 48,
+      baseLabel: "636k",
+      baseName: "Baseline",
+    },
   },
   {
     id: "local",
-    value: "100%",
-    label: "Local and free",
-    detail: "Runs entirely on your machine under the MIT license with zero cloud fees.",
+    value: "$0",
+    label: "100% local & free",
+    detail: "Runs on your machine. No cloud fees, no API keys.",
+    pills: ["100/100 score", "0 cloud servers", "MIT license"],
   },
 ];
 
 export const INSTALL_METHODS: InstallMethod[] = [
   {
-    id: "antigravity",
-    label: "Antigravity",
-    command: "node mcp-server/bin/browser-use.js install --client antigravity --write --skill",
-    noteBefore: "Copies Chrome extension ",
-    noteCode: "v0.6.4",
-    noteAfter: ", sets up Antigravity automatically with a backup, and installs the agent skill.",
+    id: "any",
+    label: "Any MCP",
+    command: "npx -y take-my-browser config --profile auto",
+    noteBefore: "Prints standard ",
+    noteCode: "MCP JSON",
+    noteAfter: " for any agent or IDE (Windsurf, Copilot, Cline, Zed, custom clients).",
   },
   {
     id: "claude",
     label: "Claude Code",
-    command: "node mcp-server/bin/browser-use.js install --client claude_code --write --skill --profile auto",
-    noteBefore: "Configures ",
+    command: "npx -y take-my-browser install --client claude_code --write --skill --profile auto",
+    noteBefore: "Registers ",
     noteCode: "Claude Code",
-    noteAfter: " with compact tool defaults and installs the skill bundle cleanly.",
+    noteAfter: " in compact mode (-75% tool schema) and installs the skill bundle.",
   },
   {
     id: "codex",
     label: "Codex",
-    command: "node mcp-server/bin/browser-use.js config --client codex --profile auto",
-    noteBefore: "Prints the Codex configuration block. Run ",
-    noteCode: "install --client codex --skill",
-    noteAfter: " alongside it to copy the extension.",
+    command: "npx -y take-my-browser install --client codex --skill --profile auto",
+    noteBefore: "Installs the skill & extension ",
+    noteCode: "v0.8.0",
+    noteAfter: ". Run config --client codex to print the TOML block.",
   },
   {
     id: "cursor",
     label: "Cursor",
-    command: "node mcp-server/bin/browser-use.js install --client cursor --write --skill",
-    noteBefore: "Writes the local bridge entry to ",
+    command: "npx -y take-my-browser install --client cursor --write --skill",
+    noteBefore: "Writes the local bridge into ",
     noteCode: "~/.cursor/mcp.json",
-    noteAfter: " and installs the Cursor browser rule.",
+    noteAfter: " and adds the Cursor browser rule.",
   },
   {
-    id: "commandcode",
-    label: "Command Code",
-    command: "node mcp-server/bin/browser-use.js install --client commandcode --write --skill --profile auto",
-    noteBefore: "Configures ",
-    noteCode: "Command Code",
-    noteAfter: " automatically in lightweight compact mode.",
+    id: "antigravity",
+    label: "Antigravity",
+    command: "npx -y take-my-browser install --client antigravity --write --skill",
+    noteBefore: "Installs extension ",
+    noteCode: "v0.8.0",
+    noteAfter: ", backs up your config, and wires the full skill & rules.",
   },
   {
     id: "opencode",
     label: "OpenCode",
-    command: "node mcp-server/bin/browser-use.js config --client opencode --profile auto",
-    noteBefore: "Prints the local setup JSON for ",
+    command: "npx -y take-my-browser config --client opencode --profile auto",
+    noteBefore: "Prints compact local config for ",
     noteCode: "OpenCode",
-    noteAfter: " with compact tools ready out of the box.",
+    noteAfter: " ready out of the box.",
   },
 ];
 
 export const FAQ_ITEMS: FaqItem[] = [
   {
-    question: "Which coding agents work with this?",
+    question: "Which AI agents does it work with?",
     answer:
-      "Any agent with local MCP support: Antigravity, Claude Code, Codex, Cursor, Windsurf, GitHub Copilot, Command Code and OpenCode.",
+      "Any agent with local MCP support — Claude Code, Codex, Cursor, Antigravity, Windsurf, Copilot, OpenCode, or your own custom client.",
   },
   {
     question: "Can the agent touch my personal tabs?",
     answer:
-      "No. It opens fresh tabs inside its own labeled Chrome Tab Group and leaves all of your open tabs untouched.",
+      "No. It works inside its own labeled Chrome Tab Group and leaves all your open tabs untouched.",
   },
   {
-    question: "Why not just use Playwright?",
+    question: "Why not Playwright MCP?",
     answer:
-      "Playwright launches a separate blank browser with none of your logins. This connects directly to your real Chrome and uses roughly half as many tokens.",
+      "Playwright launches a blank extra browser with no cookies and heavy DOM dumps. This uses your real Chrome with half the tokens.",
   },
   {
-    question: "What happens on login screens or CAPTCHAs?",
+    question: "What happens on 2FA or CAPTCHAs?",
     answer:
-      "It never tries to bypass security checks. It pauses cleanly so you can sign in yourself, then picks right back up.",
+      "It never bypasses security prompts. It pauses cleanly for you to finish sign-in, then resumes.",
   },
   {
-    question: "Does it cost anything or send data to a server?",
+    question: "Does any data leave my computer?",
     answer:
-      "Nothing leaves your computer. It is free, MIT open-source software running locally on Node.js and Chrome.",
+      "Never. It is 100% local, MIT open-source software running directly on Node.js and Chrome.",
   },
   {
-    question: "How do I connect Chrome after installing?",
+    question: "How do I connect Chrome?",
     answer:
-      "Open chrome://extensions, enable Developer mode, click Load unpacked, and select ~/.local/share/browser-use/extension.",
+      "Open chrome://extensions, turn on Developer mode, click Load unpacked, and select ~/.local/share/browser-use/extension.",
   },
 ];

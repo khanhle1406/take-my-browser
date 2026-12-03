@@ -1,4 +1,4 @@
-# codex-browser-use Tool Profiles & Inventory
+# take-my-browser Tool Profiles & Inventory
 
 Only read this reference when you need CLI profile flags (`--profile auto | compact | standard | full`) or the complete 36-tool MCP breakdown.
 

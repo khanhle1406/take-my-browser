@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="../../docs/assets/logo.png" alt="Logo codex-browser-use" width="96" />
+<img src="../../docs/assets/logo.png" alt="Logo take-my-browser" width="96" />
 
-# codex-browser-use
+# take-my-browser
 
 ### Một MCP cục bộ siêu nhanh giúp mọi coding agent điều khiển trình duyệt Chrome thật của bạn.
 
@@ -11,13 +11,13 @@
 [English](../../README.md) · **Tiếng Việt** · [简体中文](README_zh-CN.md) · [日本語](README_ja.md) · [한국어](README_ko.md)
 
 [![Giấy phép: MIT](https://img.shields.io/badge/license-MIT-f4c430?style=flat-square)](../../LICENSE)
-[![Website](https://img.shields.io/badge/Website-codex--browser--use.vercel.app-2563EB?style=flat-square)](https://codex-browser-use.vercel.app)
+[![Website](https://img.shields.io/badge/Website-take--my--browser.vercel.app-2563EB?style=flat-square)](https://take-my-browser.vercel.app)
 [![Node.js](https://img.shields.io/badge/Node.js-26.12.1%2B-339933?style=flat-square&logo=nodedotjs&logoColor=white)](#bắt-đầu-nhanh)
 [![Phiên bản](https://img.shields.io/badge/MCP-v4.8.1%20%7C%2036%20tools-5B8DEF?style=flat-square)](#vì-sao-tốt-hơn)
 [![Extension](https://img.shields.io/badge/Extension-v0.6.4-34D399?style=flat-square)](#bắt-đầu-nhanh)
-[![GitHub stars](https://img.shields.io/github/stars/khanhle1406/codex-browser-use?style=flat-square)](https://github.com/khanhle1406/codex-browser-use/stargazers)
+[![GitHub stars](https://img.shields.io/github/stars/khanhle1406/take-my-browser?style=flat-square)](https://github.com/khanhle1406/take-my-browser/stargazers)
 
-[Website](https://codex-browser-use.vercel.app) · [Bắt đầu nhanh](#bắt-đầu-nhanh) · [Cách hoạt động](#cách-hoạt-động) · [Khả năng](#bạn-có-thể-làm-gì) · [Vì sao tốt hơn](#vì-sao-tốt-hơn) · [Hỏi đáp](#hỏi-đáp-faq) · [Tài liệu](#tài-liệu)
+[Website](https://take-my-browser.vercel.app) · [Bắt đầu nhanh](#bắt-đầu-nhanh) · [Cách hoạt động](#cách-hoạt-động) · [Khả năng](#bạn-có-thể-làm-gì) · [Vì sao tốt hơn](#vì-sao-tốt-hơn) · [Hỏi đáp](#hỏi-đáp-faq) · [Tài liệu](#tài-liệu)
 
 <code>node mcp-server/bin/browser-use.js install --client antigravity --write --skill</code>
 
@@ -27,7 +27,7 @@
 
 <br />
 
-<img src="../../docs/assets/banner.png" alt="codex-browser-use — Cầu nối Chrome MCP cục bộ" width="100%" />
+<img src="../../docs/assets/banner.png" alt="take-my-browser — Cầu nối Chrome MCP cục bộ" width="100%" />
 
 </div>
 
@@ -45,7 +45,7 @@ Bạn cần **Node.js 26.12.1 trở lên**, npm và Chrome (hoặc Chromium, Edg
 
 ### Cài đặt cho agent của bạn
 
-Chạy các lệnh sau từ thư mục gốc của repo (hoặc dùng `npx -y codex-browser-use ...` sau khi gói được phát hành trên npm):
+Chạy các lệnh sau từ thư mục gốc của repo (hoặc dùng `npx -y take-my-browser ...` sau khi gói được phát hành trên npm):
 
 ```sh
 npm --prefix mcp-server ci
@@ -60,14 +60,14 @@ Lệnh `install --skill` sẽ sao chép extension Chrome (`v0.6.4`), đăng ký 
 
 | Client | Tệp cấu hình MCP | Thư mục Skill | Quy tắc cài bởi `--skill` |
 | --- | --- | --- | --- |
-| `antigravity` | `~/.gemini/config/mcp_config.json` | `~/.gemini/config/skills/codex-browser-use/` | `~/.gemini/config/rules/browser_use.md` |
-| `commandcode` | `~/.commandcode/mcp.json` | `~/.agents/skills/codex-browser-use/` | `~/.agents/rules/browser_use.md` *(khuyên dùng `--profile compact` hoặc `auto`)* |
-| `cursor` | `~/.cursor/mcp.json` | `~/.cursor/skills/codex-browser-use/` | `~/.cursor/rules/browser_use.mdc` *(có sẵn frontmatter Cursor)* |
-| `windsurf` | `~/.codeium/windsurf/mcp_config.json` | `~/.codeium/windsurf/skills/codex-browser-use/` | `~/.codeium/windsurf/rules/browser_use.md` |
-| `copilot` | `~/.copilot/mcp-config.json` | `~/.agents/skills/codex-browser-use/` | `~/.agents/rules/browser_use.md` |
-| `claude_code` | `~/.claude.json` | `~/.claude/skills/codex-browser-use/` | *(bỏ qua)* |
-| `codex` | In đoạn TOML qua `config` | `~/.codex/skills/codex-browser-use/` | *(bỏ qua)* |
-| `opencode` / `generic` | In cấu hình qua `config` | `~/.agents/skills/codex-browser-use/` | `~/.agents/rules/browser_use.md` |
+| `antigravity` | `~/.gemini/config/mcp_config.json` | `~/.gemini/config/skills/take-my-browser/` | `~/.gemini/config/rules/browser_use.md` |
+| `commandcode` | `~/.commandcode/mcp.json` | `~/.agents/skills/take-my-browser/` | `~/.agents/rules/browser_use.md` *(khuyên dùng `--profile compact` hoặc `auto`)* |
+| `cursor` | `~/.cursor/mcp.json` | `~/.cursor/skills/take-my-browser/` | `~/.cursor/rules/browser_use.mdc` *(có sẵn frontmatter Cursor)* |
+| `windsurf` | `~/.codeium/windsurf/mcp_config.json` | `~/.codeium/windsurf/skills/take-my-browser/` | `~/.codeium/windsurf/rules/browser_use.md` |
+| `copilot` | `~/.copilot/mcp-config.json` | `~/.agents/skills/take-my-browser/` | `~/.agents/rules/browser_use.md` |
+| `claude_code` | `~/.claude.json` | `~/.claude/skills/take-my-browser/` | *(bỏ qua)* |
+| `codex` | In đoạn TOML qua `config` | `~/.codex/skills/take-my-browser/` | *(bỏ qua)* |
+| `opencode` / `generic` | In cấu hình qua `config` | `~/.agents/skills/take-my-browser/` | `~/.agents/rules/browser_use.md` |
 
 Với các client CLI không lazy-load tool (Codex, Claude Code, Command Code, Copilot, OpenCode), hãy truyền `--profile auto` (tự chọn `"compact"` cho CLI và `"full"` cho IDE có lazy-loading) hoặc `--profile compact` / `BROWSER_USE_TOOL_PROFILE=compact` để chỉ đăng ký 7 tool cốt lõi, cắt **75.4%** dung lượng schema cố định (`7,457` bytes / `~1,865` token ước tính so với `30,302` bytes / `~7,576` token):
 
@@ -155,7 +155,7 @@ Agent có thể mở tab mới trong Chrome Tab Group có tên và màu riêng (
 
 ## Vì sao tốt hơn
 
-| Tính năng | Playwright / Screenshot MCP | Codex Browser Use tích hợp sẵn | `codex-browser-use` |
+| Tính năng | Playwright / Screenshot MCP | Codex Browser Use tích hợp sẵn | `take-my-browser` |
 | --- | :---: | :---: | :---: |
 | Dùng được với mọi coding agent | ✅ | ❌ Chỉ Codex | ✅ Mọi agent MCP |
 | Dùng Chrome thật (không cài browser phụ) | ❌ Trình duyệt phụ nặng | ✅ | ✅ |
@@ -165,7 +165,7 @@ Agent có thể mở tab mới trong Chrome Tab Group có tên và màu riêng (
 | Nhóm tab Chrome có tên (Tab Groups) | ❌ | ✅ | ✅ |
 | Tốc độ cục bộ cao không polling bằng timer | ❌ Chờ từng bước chậm | ✅ | ✅ Nhanh hơn tới 6.83x khi song song |
 
-Bên dưới lớp giao tiếp, các lệnh chạy song song qua cầu nối cục bộ và chờ trực tiếp sự kiện từ trang Chrome thay vì thăm dò theo chu kỳ timer — giúp chạy song song 4 tab **nhanh hơn 6.83x** và đọc trang + iframe + chụp ảnh **nhanh hơn ~3x**. Xuyên suốt `v4.6.0`–`v4.8.1`, bộ nhớ đệm runtime locator bền vững trong trang (`globalThis.__buRt` v2) thu gọn 10 lần gọi locator từ `379,520` bytes xuống còn `1,260` bytes (**giảm 99.7%**), snapshot AX chế độ `compact` giảm **81.7%** (`3,812` -> `699` ký tự), trích xuất nội dung `markdown` giảm **94.1%** chữ thô (`1,524` -> `90` ký tự), và `--profile compact` giảm **75.4%** dung lượng schema MCP. Trong bài benchmark trực tiếp trên Chrome thật với cùng một model (`gpt-6.1-terra`, medium), `codex-browser-use` (`--profile compact`) hoàn thành bộ 4 tác vụ **nhanh hơn 28.8%** (`55.79s` so với `78.38s`), tốc độ thực thi trình duyệt **nhanh hơn 3.80x** (`3.48s` so với `13.21s`), và dùng **ít hơn 51.9% tổng input token** (`305,934` so với `636,008`) so với plugin Chrome tích hợp sẵn của Codex.
+Bên dưới lớp giao tiếp, các lệnh chạy song song qua cầu nối cục bộ và chờ trực tiếp sự kiện từ trang Chrome thay vì thăm dò theo chu kỳ timer — giúp chạy song song 4 tab **nhanh hơn 6.83x** và đọc trang + iframe + chụp ảnh **nhanh hơn ~3x**. Xuyên suốt `v4.6.0`–`v4.8.1`, bộ nhớ đệm runtime locator bền vững trong trang (`globalThis.__buRt` v2) thu gọn 10 lần gọi locator từ `379,520` bytes xuống còn `1,260` bytes (**giảm 99.7%**), snapshot AX chế độ `compact` giảm **81.7%** (`3,812` -> `699` ký tự), trích xuất nội dung `markdown` giảm **94.1%** chữ thô (`1,524` -> `90` ký tự), và `--profile compact` giảm **75.4%** dung lượng schema MCP. Trong bài benchmark trực tiếp trên Chrome thật với cùng một model (`gpt-6.1-terra`, medium), `take-my-browser` (`--profile compact`) hoàn thành bộ 4 tác vụ **nhanh hơn 28.8%** (`55.79s` so với `78.38s`), tốc độ thực thi trình duyệt **nhanh hơn 3.80x** (`3.48s` so với `13.21s`), và dùng **ít hơn 51.9% tổng input token** (`305,934` so với `636,008`) so với plugin Chrome tích hợp sẵn của Codex.
 
 <details>
 <summary><strong>Xem đầy đủ số liệu benchmark &amp; tự chạy kiểm chứng</strong></summary>
@@ -174,7 +174,7 @@ Bên dưới lớp giao tiếp, các lệnh chạy song song qua cầu nối c�
 
 Đo đầu-cuối bằng [agent-benchmark.mjs](../../mcp-server/bench/agent-benchmark.mjs) trên cổng web 4 tác vụ xác định trên Chrome thật (scrape modal 2 trang, điền form Shadow DOM + `contenteditable`, chụp ảnh Proof of Work, và kiểm toán token; cả hai đều đạt điểm **100/100**):
 
-| Chỉ số | Plugin Chrome tích hợp của Codex (`node_repl:js`) | `codex-browser-use` (`--profile compact`) | Mức cải thiện thực tế |
+| Chỉ số | Plugin Chrome tích hợp của Codex (`node_repl:js`) | `take-my-browser` (`--profile compact`) | Mức cải thiện thực tế |
 | --- | ---: | ---: | --- |
 | **Điểm số** | `100 / 100` | **`100 / 100`** | Độ chính xác tương đương (`8/8` modal, `1` submit) |
 | **Tổng thời gian (Wall-Clock)** | `78.38s` (`78,380 ms`) | **`55.79s`** (`55,792 ms`) | **Nhanh hơn 28.8%** (`-22.59s`) |
@@ -251,7 +251,7 @@ Mặc định, extension tạo các tab riêng biệt cho phiên làm việc c�
 <details>
 <summary><strong>Tại sao không dùng thẳng Playwright MCP cho xong?</strong></summary>
 
-Playwright phải tải và mở các trình duyệt phụ nặng nề, mỗi lần chạy đều khởi động trắng tinh không có cookie hay đăng nhập sẵn, và thường gửi nguyên khối DOM lớn hoặc ảnh PNG đầy màn hình sau mỗi thao tác. `codex-browser-use` nối thẳng vào trình duyệt Chrome đang chạy của bạn — giữ nguyên cookie, phiên đăng nhập và công việc hiện tại — cùng bản tóm tắt trang ngắn gọn, Tab Group có tên, ghi file `saveFile`/`saveScreenshot` cục bộ và kịch bản chạy gọn trong 1 lần gọi.
+Playwright phải tải và mở các trình duyệt phụ nặng nề, mỗi lần chạy đều khởi động trắng tinh không có cookie hay đăng nhập sẵn, và thường gửi nguyên khối DOM lớn hoặc ảnh PNG đầy màn hình sau mỗi thao tác. `take-my-browser` nối thẳng vào trình duyệt Chrome đang chạy của bạn — giữ nguyên cookie, phiên đăng nhập và công việc hiện tại — cùng bản tóm tắt trang ngắn gọn, Tab Group có tên, ghi file `saveFile`/`saveScreenshot` cục bộ và kịch bản chạy gọn trong 1 lần gọi.
 
 </details>
 
@@ -291,7 +291,7 @@ node mcp-server/bin/browser-use.js doctor --json
 
 ## Đóng góp
 
-Hoan nghênh mọi Issue và Pull Request tại [khanhle1406/codex-browser-use](https://github.com/khanhle1406/codex-browser-use).
+Hoan nghênh mọi Issue và Pull Request tại [khanhle1406/take-my-browser](https://github.com/khanhle1406/take-my-browser).
 
 ## Giấy phép
 

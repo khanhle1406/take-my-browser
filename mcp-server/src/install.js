@@ -14,6 +14,7 @@ import {
   nativeHostLauncher,
 } from "./extension.js";
 import { buildConfig, clientRuleTarget, clientSkillTarget, clientTarget, isEphemeralPackagePath, normalizeClient, stableNodePath } from "./config.js";
+import { FIREFOX_ADDON_ID } from "./drivers/driver-interface.js";
 
 const packageRoot = fileURLToPath(new URL("..", import.meta.url));
 const nativeHostEntry = fileURLToPath(new URL("../bin/chrome-native-host.js", import.meta.url));
@@ -290,11 +291,36 @@ export function nativeMessagingDirs() {
   throw new Error("Native host installation supports macOS and Linux; on Windows, register the host with the Chrome registry key manually");
 }
 
+/** @returns {string[]} */
+export function firefoxNativeMessagingDirs() {
+  const home = homedir();
+  if (process.platform === "darwin") {
+    const support = path.join(home, "Library", "Application Support");
+    return [
+      path.join(support, "Mozilla", "NativeMessagingHosts"),
+      path.join(support, "zen", "NativeMessagingHosts"),
+    ];
+  }
+  if (process.platform === "linux") {
+    return [
+      path.join(home, ".mozilla", "native-messaging-hosts"),
+      path.join(home, ".zen", "native-messaging-hosts"),
+    ];
+  }
+  return [];
+}
+
 /**
- * Write the launcher and native messaging manifests for every installed browser.
- * @param {{extensionId?:string, bridgeFile?:string, nativeHostPath?:string}} [options]
+ * Write the launcher and native messaging manifests for every installed browser (Chromium + Firefox/Zen).
+ * @param {{extensionId?:string, firefoxExtensionId?:string, browser?:string, bridgeFile?:string, nativeHostPath?:string}} [options]
  */
-export async function installNativeHost({ extensionId = EXTENSION_ID, bridgeFile = defaultBridgeFile(), nativeHostPath } = {}) {
+export async function installNativeHost({
+  extensionId = EXTENSION_ID,
+  firefoxExtensionId = FIREFOX_ADDON_ID,
+  browser,
+  bridgeFile = defaultBridgeFile(),
+  nativeHostPath,
+} = {}) {
   const launcher = nativeHostLauncher();
   const entry = nativeHostPath ?? nativeHostEntry;
   const preferredNode = stableNodePath();
@@ -333,6 +359,28 @@ export async function installNativeHost({ extensionId = EXTENSION_ID, bridgeFile
     const file = path.join(directory, `${HOST_NAME}.json`);
     const backup = await backupOnce(file);
     await writeAtomic(file, `${JSON.stringify(manifest, null, 2)}\n`, 0o600);
+    written.push({ file, backup });
+  }
+  const firefoxManifest = {
+    name: HOST_NAME,
+    description: "Browser Use bridge native host (Firefox/Zen)",
+    path: launcher,
+    type: "stdio",
+    allowed_extensions: [firefoxExtensionId],
+  };
+  const forceFirefox = browser === "firefox" || browser === "zen" || browser === "floorp";
+  for (const directory of firefoxNativeMessagingDirs()) {
+    const browserRoot = path.dirname(directory);
+    let exists = true;
+    try {
+      await stat(browserRoot);
+    } catch {
+      exists = false;
+    }
+    if (!exists && !forceFirefox) continue;
+    const file = path.join(directory, `${HOST_NAME}.json`);
+    const backup = await backupOnce(file);
+    await writeAtomic(file, `${JSON.stringify(firefoxManifest, null, 2)}\n`, 0o600);
     written.push({ file, backup });
   }
   if (written.length === 0) throw new Error("Could not locate a Chrome native messaging directory");

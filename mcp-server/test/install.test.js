@@ -88,7 +88,7 @@ test("installSkill writes SKILL.md and companion references/cookbook.md with bac
 
   const agy = await installSkill({ client: "antigravity", home });
   assert.equal(agy.written, true);
-  assert.equal(agy.file, path.join(home, ".gemini", "config", "skills", "codex-browser-use", "SKILL.md"));
+  assert.equal(agy.file, path.join(home, ".gemini", "config", "skills", "take-my-browser", "SKILL.md"));
   assert.equal(agy.backup, null);
   assert.ok(agy.files.includes("SKILL.md"));
   assert.ok(agy.files.includes("references/cookbook.md"));
@@ -102,10 +102,10 @@ test("installSkill writes SKILL.md and companion references/cookbook.md with bac
   assert.equal(await readFile(updated.backup, "utf8"), "old skill\n");
 
   const cursor = await installSkill({ client: "cursor", home });
-  assert.equal(cursor.file, path.join(home, ".cursor", "skills", "codex-browser-use", "SKILL.md"));
+  assert.equal(cursor.file, path.join(home, ".cursor", "skills", "take-my-browser", "SKILL.md"));
   assert.ok(cursor.files.includes("references/cookbook.md"));
   const windsurf = await installSkill({ client: "windsurf", home });
-  assert.equal(windsurf.file, path.join(home, ".codeium", "windsurf", "skills", "codex-browser-use", "SKILL.md"));
+  assert.equal(windsurf.file, path.join(home, ".codeium", "windsurf", "skills", "take-my-browser", "SKILL.md"));
 });
 
 test("installRules writes client-appropriate rule files and skips skill-only clients", async (t) => {

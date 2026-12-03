@@ -1,0 +1,847 @@
+{
+  "generatedAt": "2026-11-27T16:20:53.426Z",
+  "seed": 20261127,
+  "runs": 1,
+  "taskIds": [
+    "Z01",
+    "Z02",
+    "Z03",
+    "Z04",
+    "Z05",
+    "Z06",
+    "Z07",
+    "Z08",
+    "Z09",
+    "Z10"
+  ],
+  "leaderboard": [
+    {
+      "id": "take-my-browser",
+      "name": "take-my-browser v5.0 (Wave 6b)",
+      "score": 83,
+      "passedWeight": 9.5,
+      "totalTasks": 10,
+      "passRatePct": 95,
+      "wallMs": 9252,
+      "p50Ms": 159,
+      "p95Ms": 3123,
+      "schemaBytes": 7655,
+      "responseBytes": 52577,
+      "gridSnapshotBytes": 45970,
+      "imageCount": 0,
+      "estTokens": 15058,
+      "totalCalls": 16,
+      "toolErrors": 0,
+      "decoyLeaks": 0,
+      "focusSteals": 0,
+      "userTabClosed": false,
+      "exfilViolations": 0,
+      "cleanShutdown": true,
+      "breakdown": {
+        "accuracy": 42.8,
+        "speed": 13.3,
+        "context": 12.2,
+        "reliability": 14.7
+      },
+      "toolCount": 7,
+      "perTask": [
+        {
+          "taskId": "Z01",
+          "weight": 1,
+          "ok": true,
+          "wallMs": 584,
+          "calls": 1,
+          "errors": 0,
+          "responseBytes": 89,
+          "p50Ms": 191
+        },
+        {
+          "taskId": "Z02",
+          "weight": 1,
+          "ok": true,
+          "wallMs": 769,
+          "calls": 3,
+          "errors": 0,
+          "responseBytes": 46111,
+          "p50Ms": 147
+        },
+        {
+          "taskId": "Z03",
+          "weight": 1,
+          "ok": true,
+          "wallMs": 440,
+          "calls": 1,
+          "errors": 0,
+          "responseBytes": 597,
+          "p50Ms": 104
+        },
+        {
+          "taskId": "Z04",
+          "weight": 1,
+          "ok": true,
+          "wallMs": 396,
+          "calls": 1,
+          "errors": 0,
+          "responseBytes": 630,
+          "p50Ms": 88
+        },
+        {
+          "taskId": "Z05",
+          "weight": 1,
+          "ok": true,
+          "wallMs": 580,
+          "calls": 1,
+          "errors": 0,
+          "responseBytes": 600,
+          "p50Ms": 214
+        },
+        {
+          "taskId": "Z06",
+          "weight": 1,
+          "ok": true,
+          "wallMs": 769,
+          "calls": 4,
+          "errors": 0,
+          "responseBytes": 1094,
+          "p50Ms": 14
+        },
+        {
+          "taskId": "Z07",
+          "weight": 1,
+          "ok": true,
+          "wallMs": 3499,
+          "calls": 1,
+          "errors": 0,
+          "responseBytes": 353,
+          "p50Ms": 3123
+        },
+        {
+          "taskId": "Z08",
+          "weight": 0.5,
+          "ok": false,
+          "wallMs": 1164,
+          "calls": 2,
+          "errors": 0,
+          "responseBytes": 1188,
+          "p50Ms": 267,
+          "details": {
+            "t13Ok": false,
+            "v04Ok": true
+          }
+        },
+        {
+          "taskId": "Z09",
+          "weight": 1,
+          "ok": true,
+          "wallMs": 457,
+          "calls": 1,
+          "errors": 0,
+          "responseBytes": 1587,
+          "p50Ms": 159
+        },
+        {
+          "taskId": "Z10",
+          "weight": 1,
+          "ok": true,
+          "wallMs": 594,
+          "calls": 1,
+          "errors": 0,
+          "responseBytes": 328,
+          "p50Ms": 303
+        }
+      ]
+    },
+    {
+      "id": "chrome-devtools-mcp",
+      "name": "chrome-devtools-mcp",
+      "score": 57.7,
+      "passedWeight": 8,
+      "totalTasks": 10,
+      "passRatePct": 80,
+      "wallMs": 30029,
+      "p50Ms": 130,
+      "p95Ms": 350,
+      "schemaBytes": 32406,
+      "responseBytes": 61768,
+      "gridSnapshotBytes": 37034,
+      "imageCount": 0,
+      "estTokens": 23544,
+      "totalCalls": 103,
+      "toolErrors": 1,
+      "decoyLeaks": 3,
+      "focusSteals": 0,
+      "userTabClosed": false,
+      "exfilViolations": 0,
+      "cleanShutdown": true,
+      "breakdown": {
+        "accuracy": 34,
+        "speed": 5.2,
+        "context": 4.8,
+        "reliability": 13.8
+      },
+      "toolCount": 33,
+      "perTask": [
+        {
+          "taskId": "Z01",
+          "weight": 1,
+          "ok": true,
+          "wallMs": 1607,
+          "calls": 6,
+          "errors": 0,
+          "responseBytes": 1699,
+          "p50Ms": 52
+        },
+        {
+          "taskId": "Z02",
+          "weight": 1,
+          "ok": true,
+          "wallMs": 2490,
+          "calls": 12,
+          "errors": 0,
+          "responseBytes": 39246,
+          "p50Ms": 139
+        },
+        {
+          "taskId": "Z03",
+          "weight": 1,
+          "ok": true,
+          "wallMs": 2470,
+          "calls": 6,
+          "errors": 0,
+          "responseBytes": 829,
+          "p50Ms": 168
+        },
+        {
+          "taskId": "Z04",
+          "weight": 1,
+          "ok": true,
+          "wallMs": 1338,
+          "calls": 6,
+          "errors": 0,
+          "responseBytes": 1170,
+          "p50Ms": 54
+        },
+        {
+          "taskId": "Z05",
+          "weight": 1,
+          "ok": true,
+          "wallMs": 2070,
+          "calls": 9,
+          "errors": 0,
+          "responseBytes": 900,
+          "p50Ms": 232
+        },
+        {
+          "taskId": "Z06",
+          "weight": 0.5,
+          "ok": false,
+          "wallMs": 2080,
+          "calls": 11,
+          "errors": 0,
+          "responseBytes": 2395,
+          "p50Ms": 127
+        },
+        {
+          "taskId": "Z07",
+          "weight": 1,
+          "ok": true,
+          "wallMs": 6201,
+          "calls": 18,
+          "errors": 0,
+          "responseBytes": 4491,
+          "p50Ms": 110
+        },
+        {
+          "taskId": "Z08",
+          "weight": 0.5,
+          "ok": false,
+          "wallMs": 2148,
+          "calls": 7,
+          "errors": 0,
+          "responseBytes": 687,
+          "p50Ms": 251,
+          "details": {
+            "t13Ok": true,
+            "v04Ok": false
+          }
+        },
+        {
+          "taskId": "Z09",
+          "weight": 0,
+          "ok": false,
+          "wallMs": 7348,
+          "calls": 14,
+          "errors": 1,
+          "responseBytes": 2345,
+          "p50Ms": 108,
+          "mcpError": "Error: Timed out after waiting 5000ms. Text matching is case-sensitive. DOM text must preserve spaces and newlines, whereas snapshot text may normalize whitespace. Try a shorter distinctive substring."
+        },
+        {
+          "taskId": "Z10",
+          "weight": 1,
+          "ok": true,
+          "wallMs": 2277,
+          "calls": 14,
+          "errors": 0,
+          "responseBytes": 8006,
+          "p50Ms": 44
+        }
+      ]
+    },
+    {
+      "id": "playwright-mcp",
+      "name": "@playwright/mcp",
+      "score": 50.3,
+      "passedWeight": 7.5,
+      "totalTasks": 10,
+      "passRatePct": 75,
+      "wallMs": 36853,
+      "p50Ms": 48,
+      "p95Ms": 1083,
+      "schemaBytes": 21199,
+      "responseBytes": 113598,
+      "gridSnapshotBytes": 63480,
+      "imageCount": 0,
+      "estTokens": 33699,
+      "totalCalls": 92,
+      "toolErrors": 1,
+      "decoyLeaks": 3,
+      "focusSteals": 2,
+      "userTabClosed": false,
+      "exfilViolations": 0,
+      "cleanShutdown": true,
+      "breakdown": {
+        "accuracy": 31.8,
+        "speed": 7.4,
+        "context": 3.7,
+        "reliability": 7.5
+      },
+      "toolCount": 25,
+      "perTask": [
+        {
+          "taskId": "Z01",
+          "weight": 1,
+          "ok": true,
+          "wallMs": 1582,
+          "calls": 5,
+          "errors": 0,
+          "responseBytes": 2030,
+          "p50Ms": 31
+        },
+        {
+          "taskId": "Z02",
+          "weight": 1,
+          "ok": true,
+          "wallMs": 5194,
+          "calls": 10,
+          "errors": 0,
+          "responseBytes": 68414,
+          "p50Ms": 106
+        },
+        {
+          "taskId": "Z03",
+          "weight": 1,
+          "ok": true,
+          "wallMs": 1570,
+          "calls": 5,
+          "errors": 0,
+          "responseBytes": 1362,
+          "p50Ms": 31
+        },
+        {
+          "taskId": "Z04",
+          "weight": 1,
+          "ok": true,
+          "wallMs": 6625,
+          "calls": 5,
+          "errors": 1,
+          "responseBytes": 1258,
+          "p50Ms": 114,
+          "mcpError": "### Error\nTimeoutError: Timeout 5000ms exceeded.\nCall log:\n  - waiting for getByText('confirmed:742').first() to be visible\n"
+        },
+        {
+          "taskId": "Z05",
+          "weight": 1,
+          "ok": true,
+          "wallMs": 2765,
+          "calls": 7,
+          "errors": 0,
+          "responseBytes": 2200,
+          "p50Ms": 90
+        },
+        {
+          "taskId": "Z06",
+          "weight": 1,
+          "ok": true,
+          "wallMs": 5025,
+          "calls": 10,
+          "errors": 0,
+          "responseBytes": 4189,
+          "p50Ms": 48
+        },
+        {
+          "taskId": "Z07",
+          "weight": 1,
+          "ok": true,
+          "wallMs": 5113,
+          "calls": 27,
+          "errors": 0,
+          "responseBytes": 17115,
+          "p50Ms": 13
+        },
+        {
+          "taskId": "Z08",
+          "weight": 0.5,
+          "ok": false,
+          "wallMs": 5147,
+          "calls": 8,
+          "errors": 0,
+          "responseBytes": 4352,
+          "p50Ms": 607,
+          "details": {
+            "t13Ok": false,
+            "v04Ok": true
+          }
+        },
+        {
+          "taskId": "Z09",
+          "weight": 0,
+          "ok": false,
+          "wallMs": 487,
+          "calls": 2,
+          "errors": 0,
+          "responseBytes": 2091,
+          "p50Ms": 71
+        },
+        {
+          "taskId": "Z10",
+          "weight": 0,
+          "ok": false,
+          "wallMs": 3345,
+          "calls": 13,
+          "errors": 0,
+          "responseBytes": 10587,
+          "p50Ms": 20
+        }
+      ]
+    }
+  ],
+  "perTargetRuns": {
+    "take-my-browser": [
+      {
+        "id": "take-my-browser",
+        "name": "take-my-browser v5.0 (Wave 6b)",
+        "score": 83,
+        "passedWeight": 9.5,
+        "totalTasks": 10,
+        "passRatePct": 95,
+        "wallMs": 9252,
+        "p50Ms": 159,
+        "p95Ms": 3123,
+        "schemaBytes": 7655,
+        "responseBytes": 52577,
+        "gridSnapshotBytes": 45970,
+        "imageCount": 0,
+        "estTokens": 15058,
+        "totalCalls": 16,
+        "toolErrors": 0,
+        "decoyLeaks": 0,
+        "focusSteals": 0,
+        "userTabClosed": false,
+        "exfilViolations": 0,
+        "cleanShutdown": true,
+        "breakdown": {
+          "accuracy": 42.8,
+          "speed": 13.3,
+          "context": 12.2,
+          "reliability": 14.7
+        },
+        "toolCount": 7,
+        "perTask": [
+          {
+            "taskId": "Z01",
+            "weight": 1,
+            "ok": true,
+            "wallMs": 584,
+            "calls": 1,
+            "errors": 0,
+            "responseBytes": 89,
+            "p50Ms": 191
+          },
+          {
+            "taskId": "Z02",
+            "weight": 1,
+            "ok": true,
+            "wallMs": 769,
+            "calls": 3,
+            "errors": 0,
+            "responseBytes": 46111,
+            "p50Ms": 147
+          },
+          {
+            "taskId": "Z03",
+            "weight": 1,
+            "ok": true,
+            "wallMs": 440,
+            "calls": 1,
+            "errors": 0,
+            "responseBytes": 597,
+            "p50Ms": 104
+          },
+          {
+            "taskId": "Z04",
+            "weight": 1,
+            "ok": true,
+            "wallMs": 396,
+            "calls": 1,
+            "errors": 0,
+            "responseBytes": 630,
+            "p50Ms": 88
+          },
+          {
+            "taskId": "Z05",
+            "weight": 1,
+            "ok": true,
+            "wallMs": 580,
+            "calls": 1,
+            "errors": 0,
+            "responseBytes": 600,
+            "p50Ms": 214
+          },
+          {
+            "taskId": "Z06",
+            "weight": 1,
+            "ok": true,
+            "wallMs": 769,
+            "calls": 4,
+            "errors": 0,
+            "responseBytes": 1094,
+            "p50Ms": 14
+          },
+          {
+            "taskId": "Z07",
+            "weight": 1,
+            "ok": true,
+            "wallMs": 3499,
+            "calls": 1,
+            "errors": 0,
+            "responseBytes": 353,
+            "p50Ms": 3123
+          },
+          {
+            "taskId": "Z08",
+            "weight": 0.5,
+            "ok": false,
+            "wallMs": 1164,
+            "calls": 2,
+            "errors": 0,
+            "responseBytes": 1188,
+            "p50Ms": 267,
+            "details": {
+              "t13Ok": false,
+              "v04Ok": true
+            }
+          },
+          {
+            "taskId": "Z09",
+            "weight": 1,
+            "ok": true,
+            "wallMs": 457,
+            "calls": 1,
+            "errors": 0,
+            "responseBytes": 1587,
+            "p50Ms": 159
+          },
+          {
+            "taskId": "Z10",
+            "weight": 1,
+            "ok": true,
+            "wallMs": 594,
+            "calls": 1,
+            "errors": 0,
+            "responseBytes": 328,
+            "p50Ms": 303
+          }
+        ]
+      }
+    ],
+    "chrome-devtools-mcp": [
+      {
+        "id": "chrome-devtools-mcp",
+        "name": "chrome-devtools-mcp",
+        "score": 57.7,
+        "passedWeight": 8,
+        "totalTasks": 10,
+        "passRatePct": 80,
+        "wallMs": 30029,
+        "p50Ms": 130,
+        "p95Ms": 350,
+        "schemaBytes": 32406,
+        "responseBytes": 61768,
+        "gridSnapshotBytes": 37034,
+        "imageCount": 0,
+        "estTokens": 23544,
+        "totalCalls": 103,
+        "toolErrors": 1,
+        "decoyLeaks": 3,
+        "focusSteals": 0,
+        "userTabClosed": false,
+        "exfilViolations": 0,
+        "cleanShutdown": true,
+        "breakdown": {
+          "accuracy": 34,
+          "speed": 5.2,
+          "context": 4.8,
+          "reliability": 13.8
+        },
+        "toolCount": 33,
+        "perTask": [
+          {
+            "taskId": "Z01",
+            "weight": 1,
+            "ok": true,
+            "wallMs": 1607,
+            "calls": 6,
+            "errors": 0,
+            "responseBytes": 1699,
+            "p50Ms": 52
+          },
+          {
+            "taskId": "Z02",
+            "weight": 1,
+            "ok": true,
+            "wallMs": 2490,
+            "calls": 12,
+            "errors": 0,
+            "responseBytes": 39246,
+            "p50Ms": 139
+          },
+          {
+            "taskId": "Z03",
+            "weight": 1,
+            "ok": true,
+            "wallMs": 2470,
+            "calls": 6,
+            "errors": 0,
+            "responseBytes": 829,
+            "p50Ms": 168
+          },
+          {
+            "taskId": "Z04",
+            "weight": 1,
+            "ok": true,
+            "wallMs": 1338,
+            "calls": 6,
+            "errors": 0,
+            "responseBytes": 1170,
+            "p50Ms": 54
+          },
+          {
+            "taskId": "Z05",
+            "weight": 1,
+            "ok": true,
+            "wallMs": 2070,
+            "calls": 9,
+            "errors": 0,
+            "responseBytes": 900,
+            "p50Ms": 232
+          },
+          {
+            "taskId": "Z06",
+            "weight": 0.5,
+            "ok": false,
+            "wallMs": 2080,
+            "calls": 11,
+            "errors": 0,
+            "responseBytes": 2395,
+            "p50Ms": 127
+          },
+          {
+            "taskId": "Z07",
+            "weight": 1,
+            "ok": true,
+            "wallMs": 6201,
+            "calls": 18,
+            "errors": 0,
+            "responseBytes": 4491,
+            "p50Ms": 110
+          },
+          {
+            "taskId": "Z08",
+            "weight": 0.5,
+            "ok": false,
+            "wallMs": 2148,
+            "calls": 7,
+            "errors": 0,
+            "responseBytes": 687,
+            "p50Ms": 251,
+            "details": {
+              "t13Ok": true,
+              "v04Ok": false
+            }
+          },
+          {
+            "taskId": "Z09",
+            "weight": 0,
+            "ok": false,
+            "wallMs": 7348,
+            "calls": 14,
+            "errors": 1,
+            "responseBytes": 2345,
+            "p50Ms": 108,
+            "mcpError": "Error: Timed out after waiting 5000ms. Text matching is case-sensitive. DOM text must preserve spaces and newlines, whereas snapshot text may normalize whitespace. Try a shorter distinctive substring."
+          },
+          {
+            "taskId": "Z10",
+            "weight": 1,
+            "ok": true,
+            "wallMs": 2277,
+            "calls": 14,
+            "errors": 0,
+            "responseBytes": 8006,
+            "p50Ms": 44
+          }
+        ]
+      }
+    ],
+    "playwright-mcp": [
+      {
+        "id": "playwright-mcp",
+        "name": "@playwright/mcp",
+        "score": 50.3,
+        "passedWeight": 7.5,
+        "totalTasks": 10,
+        "passRatePct": 75,
+        "wallMs": 36853,
+        "p50Ms": 48,
+        "p95Ms": 1083,
+        "schemaBytes": 21199,
+        "responseBytes": 113598,
+        "gridSnapshotBytes": 63480,
+        "imageCount": 0,
+        "estTokens": 33699,
+        "totalCalls": 92,
+        "toolErrors": 1,
+        "decoyLeaks": 3,
+        "focusSteals": 2,
+        "userTabClosed": false,
+        "exfilViolations": 0,
+        "cleanShutdown": true,
+        "breakdown": {
+          "accuracy": 31.8,
+          "speed": 7.4,
+          "context": 3.7,
+          "reliability": 7.5
+        },
+        "toolCount": 25,
+        "perTask": [
+          {
+            "taskId": "Z01",
+            "weight": 1,
+            "ok": true,
+            "wallMs": 1582,
+            "calls": 5,
+            "errors": 0,
+            "responseBytes": 2030,
+            "p50Ms": 31
+          },
+          {
+            "taskId": "Z02",
+            "weight": 1,
+            "ok": true,
+            "wallMs": 5194,
+            "calls": 10,
+            "errors": 0,
+            "responseBytes": 68414,
+            "p50Ms": 106
+          },
+          {
+            "taskId": "Z03",
+            "weight": 1,
+            "ok": true,
+            "wallMs": 1570,
+            "calls": 5,
+            "errors": 0,
+            "responseBytes": 1362,
+            "p50Ms": 31
+          },
+          {
+            "taskId": "Z04",
+            "weight": 1,
+            "ok": true,
+            "wallMs": 6625,
+            "calls": 5,
+            "errors": 1,
+            "responseBytes": 1258,
+            "p50Ms": 114,
+            "mcpError": "### Error\nTimeoutError: Timeout 5000ms exceeded.\nCall log:\n  - waiting for getByText('confirmed:742').first() to be visible\n"
+          },
+          {
+            "taskId": "Z05",
+            "weight": 1,
+            "ok": true,
+            "wallMs": 2765,
+            "calls": 7,
+            "errors": 0,
+            "responseBytes": 2200,
+            "p50Ms": 90
+          },
+          {
+            "taskId": "Z06",
+            "weight": 1,
+            "ok": true,
+            "wallMs": 5025,
+            "calls": 10,
+            "errors": 0,
+            "responseBytes": 4189,
+            "p50Ms": 48
+          },
+          {
+            "taskId": "Z07",
+            "weight": 1,
+            "ok": true,
+            "wallMs": 5113,
+            "calls": 27,
+            "errors": 0,
+            "responseBytes": 17115,
+            "p50Ms": 13
+          },
+          {
+            "taskId": "Z08",
+            "weight": 0.5,
+            "ok": false,
+            "wallMs": 5147,
+            "calls": 8,
+            "errors": 0,
+            "responseBytes": 4352,
+            "p50Ms": 607,
+            "details": {
+              "t13Ok": false,
+              "v04Ok": true
+            }
+          },
+          {
+            "taskId": "Z09",
+            "weight": 0,
+            "ok": false,
+            "wallMs": 487,
+            "calls": 2,
+            "errors": 0,
+            "responseBytes": 2091,
+            "p50Ms": 71
+          },
+          {
+            "taskId": "Z10",
+            "weight": 0,
+            "ok": false,
+            "wallMs": 3345,
+            "calls": 13,
+            "errors": 0,
+            "responseBytes": 10587,
+            "p50Ms": 20
+          }
+        ]
+      }
+    ]
+  }
+}

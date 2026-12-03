@@ -167,7 +167,7 @@ test("CLI entrypoint executes when invoked through an npm/npx bin symlink", asyn
   const root = await mkdtemp(path.join(os.tmpdir(), "browser-bin-link-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const cli = fileURLToPath(new URL("../bin/browser-use.js", import.meta.url));
-  const link = path.join(root, "codex-browser-use");
+  const link = path.join(root, "take-my-browser");
   await symlink(cli, link);
 
   const help = spawnSync(process.execPath, [link, "--help"], { encoding: "utf8" });

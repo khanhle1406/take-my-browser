@@ -1,8 +1,11 @@
+import type { CSSProperties } from "react";
+
 interface AgentCursorProps {
   className?: string;
   label?: string;
   showRipple?: boolean;
   rippleClassName?: string;
+  style?: CSSProperties;
 }
 
 // Original repo rounded-arrow cursor path (`xt`) from mcp-server/extension/content-script.js
@@ -14,9 +17,10 @@ export function AgentCursor({
   label = "Agent",
   showRipple = true,
   rippleClassName = "cbu-cursor-ripple",
+  style,
 }: AgentCursorProps) {
   return (
-    <div className={`cbu-cursor ${className}`.trim()} aria-hidden="true">
+    <div className={`cbu-cursor ${className}`.trim()} style={style} aria-hidden="true">
       {showRipple && <span className={rippleClassName} />}
       <svg
         width="26"

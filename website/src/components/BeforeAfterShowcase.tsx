@@ -4,6 +4,8 @@ import { gsap } from "gsap";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
 import { BEFORE_AFTER_STEPS } from "../data/product";
 import { notifyManualBeforeAfterStep, useCursorChoreography } from "../lib/cursorDirector";
+import { useActiveCursorPoint } from "../lib/useCursorAnchors";
+import { useInViewport } from "../lib/useInViewport";
 import { scrollToY } from "../lib/stage";
 import { AgentCursor } from "./AgentCursor";
 import { ChromeWindow } from "./ChromeWindow";
@@ -15,9 +17,13 @@ const STEP_MQ = "(prefers-reduced-motion: no-preference) and (min-width: 960px)"
 export function BeforeAfterShowcase() {
   const rootRef = useRef<HTMLElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
+  const workspaceRef = useRef<HTMLDivElement>(null);
   const railRefs = useRef<Array<HTMLElement | null>>([]);
   const triggerRef = useRef<ScrollTrigger | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
+  const [userPicked, setUserPicked] = useState(false);
+  const [scrollDriven, setScrollDriven] = useState(false);
+  const { ref: frameRef, isIntersecting } = useInViewport<HTMLDivElement>(0.2);
   const { enabled: roaming, baSubStep } = useCursorChoreography();
 
   useEffect(() => {
@@ -31,6 +37,7 @@ export function BeforeAfterShowcase() {
       const track = trackRef.current;
       if (!track) return undefined;
 
+      setScrollDriven(true);
       const total = BEFORE_AFTER_STEPS.length;
       const syncRails = (progress: number) => {
         const scaled = progress * total;
@@ -57,6 +64,7 @@ export function BeforeAfterShowcase() {
       triggerRef.current = trigger;
 
       return () => {
+        setScrollDriven(false);
         trigger.kill();
         triggerRef.current = null;
       };
@@ -65,7 +73,17 @@ export function BeforeAfterShowcase() {
     return () => mm.revert();
   }, []);
 
+  useEffect(() => {
+    if (scrollDriven || userPicked || !isIntersecting) return undefined;
+    const total = BEFORE_AFTER_STEPS.length;
+    const timer = window.setInterval(() => {
+      setActiveIndex((prev) => (prev + 1) % total);
+    }, 3400);
+    return () => window.clearInterval(timer);
+  }, [scrollDriven, userPicked, isIntersecting]);
+
   const handleSelectStep = (idx: number) => {
+    setUserPicked(true);
     setActiveIndex(idx);
     railRefs.current.forEach((bar, i) => {
       if (!bar) return;
@@ -85,10 +103,18 @@ export function BeforeAfterShowcase() {
   const hasNumbers = activeIndex >= 2;
   const isDone = activeIndex >= 3;
   const filterClicked =
-    (hasNumbers && roaming && (baSubStep === "filter-1" || baSubStep === "export-2" || baSubStep === "run-3")) ||
+    (hasNumbers && (roaming ? baSubStep === "filter-1" || baSubStep === "export-2" || baSubStep === "run-3" : true)) ||
     isDone;
   const exportClicked =
     (hasNumbers && roaming && (baSubStep === "export-2" || baSubStep === "run-3")) || isDone;
+  const baCursorPoint = useActiveCursorPoint(
+    workspaceRef,
+    hasNumbers ? (isDone ? '[data-cursor-target="ba-3"]' : '[data-cursor-target="ba-1"]') : null,
+    0.5,
+    0.5,
+    [activeIndex, isIntersecting],
+    !roaming && hasNumbers
+  );
 
   return (
     <section id="before-after" ref={rootRef} className="section" aria-labelledby="ba-title">
@@ -100,7 +126,7 @@ export function BeforeAfterShowcase() {
                 {active.chipLabel}
               </span>
               <h2 id="ba-title" className="h2">
-                From slow restarts to one clean flow.
+                One flow. Zero restarts.
               </h2>
 
               <ol className="ba-steps">
@@ -131,8 +157,8 @@ export function BeforeAfterShowcase() {
             </div>
 
             {/* Live Photorealistic Chromium Cold-Test vs Signed-in Real Chrome */}
-            <div className="ba-frame">
-              <div className="ba-screen">
+            <div ref={frameRef} className="ba-frame">
+              <div className="ba-screen" data-demo-paused={!isIntersecting ? "true" : undefined}>
                 <ChromeWindow
                   variant={isUsualWay ? "cold-test" : "light"}
                   loading={hasNumbers && !isDone && exportClicked}
@@ -181,15 +207,17 @@ export function BeforeAfterShowcase() {
                   downloadHighlight={!isUsualWay && exportClicked}
                 >
                   <div
+                    ref={workspaceRef}
                     className={`relative flex-1 min-h-0 p-4 sm:p-5 flex flex-col justify-between transition-colors duration-300 ${
                       isUsualWay ? "bg-[#191b24] text-[#e2e8f0]" : "bg-white text-[#0b1220]"
                     }`}
                   >
-                    {!roaming && hasNumbers && (
+                    {!roaming && hasNumbers && baCursorPoint && (
                       <AgentCursor
                         className={isDone ? "cbu-cursor-ba cbu-cursor-ba--done" : "cbu-cursor-ba"}
                         label="Agent"
                         showRipple
+                        style={{ left: `${baCursorPoint.x}px`, top: `${baCursorPoint.y}px` }}
                       />
                     )}
 

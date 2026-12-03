@@ -3,7 +3,7 @@ import { Buffer } from "node:buffer";
 import { mkdir, readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
 import path from "node:path";
 import { URL, URLSearchParams } from "node:url";
-import { TextDecoder, TextEncoder } from "node:util";
+import { TextDecoder, TextEncoder, types } from "node:util";
 import { parse } from "acorn";
 
 const RESERVED_PARAM_NAMES = new Set([
@@ -16,20 +16,34 @@ const DEFAULT_SCRIPT_READ_BYTES = 2 * 1024 * 1024;
 const IDENTIFIER_RE = /^[A-Za-z_$][A-Za-z0-9_$]*$/u;
 
 /**
+ * Extract normalized AX element index string from numeric or `[ref=N]` / `ref=N` targets.
+ * @param {unknown} target
+ * @returns {string|null}
+ */
+function normalizeElementRef(target) {
+  if (typeof target === "number" && Number.isInteger(target) && target >= 0) {
+    return String(target);
+  }
+  if (typeof target !== "string") return null;
+  const match = /^\s*(?:\[?ref=)?(\d+(?:\s*,\s*\d+)*)\]?\s*$/iu.exec(target);
+  return match ? match[1].replace(/\s+/gu, "") : null;
+}
+
+/**
  * Determine whether a target string is a selector/locator rather than a numeric
- * accessibility element_index (or comma-separated index chain).
+ * accessibility element_index (or comma-separated index chain / `ref=N`).
  * @param {unknown} target
  * @returns {boolean}
  */
 function isLocatorLike(target) {
   if (typeof target !== "string") return false;
-  return !/^\s*\d+(?:\s*,\s*\d+)*\s*$/u.test(target);
+  return normalizeElementRef(target) === null;
 }
 
 /** @param {unknown} arg @returns {string} */
 function formatLogArg(arg) {
   if (typeof arg === "string") return arg;
-  if (arg instanceof Error) return arg.message;
+  if (arg instanceof Error || types.isNativeError(arg)) return arg.message;
   try {
     return JSON.stringify(arg);
   } catch {
@@ -141,7 +155,7 @@ export function transformPersistentCode(code) {
 /** @param {string} role @param {{name?:string|RegExp, exact?:boolean, level?:number, checked?:boolean, selected?:boolean, expanded?:boolean, pressed?:boolean, disabled?:boolean}} [opts] @returns {string} */
 function buildRoleStep(role, opts = {}) {
   let step = `role=${String(role)}`;
-  if (opts?.name instanceof RegExp) {
+  if (types.isRegExp(opts?.name)) {
     step += `[name=/${opts.name.source}/${opts.name.flags}]`;
   } else if (opts?.name !== undefined) {
     step += `[name=${JSON.stringify(String(opts.name))}][exact=${opts.exact ? "true" : "false"}]`;
@@ -159,14 +173,14 @@ function buildRoleStep(role, opts = {}) {
 
 /** @param {string|RegExp} text @param {{exact?:boolean}} [opts] @returns {string} */
 function buildTextStep(text, opts = {}) {
-  if (text instanceof RegExp) return `text=/${text.source}/${text.flags}`;
+  if (types.isRegExp(text)) return `text=/${text.source}/${text.flags}`;
   const str = String(text);
   return opts?.exact ? `text=${JSON.stringify(str)}` : `text=${JSON.stringify(str)}[exact=false]`;
 }
 
 /** @param {string} kind @param {string|RegExp} value @param {{exact?:boolean}} [opts] @returns {string} */
 function buildNamedMatchStep(kind, value, opts = {}) {
-  if (value instanceof RegExp) return `${kind}=/${value.source}/${value.flags}`;
+  if (types.isRegExp(value)) return `${kind}=/${value.source}/${value.flags}`;
   const str = String(value);
   return opts?.exact === true
     ? `${kind}=${JSON.stringify(str)}[exact=true]`
@@ -185,11 +199,233 @@ function hasOnlyKeys(obj, allowedKeys) {
   return keys.length > 0 && keys.every((k) => allowedKeys.has(k));
 }
 
-const PAGE_EVAL_OPT_KEYS = new Set(["tabId", "tab_id", "timeout", "timeoutMs", "timeout_ms"]);
+const PAGE_EVAL_OPT_KEYS = new Set(["tabId", "tab_id", "timeout", "timeoutMs", "timeout_ms", "world"]);
 const LOCATOR_EVAL_OPT_KEYS = new Set(["tabId", "tab_id", "frame", "timeout", "timeoutMs", "timeout_ms"]);
 
+const INSPECT_META_EXPRESSION = `(() => {
+  const trim = (v, n = 60) => String(v || "").replace(/\\s+/g, " ").trim().slice(0, n);
+  const esc = (s) => (typeof CSS !== "undefined" && typeof CSS.escape === "function")
+    ? CSS.escape(s)
+    : String(s).replace(/([^a-zA-Z0-9_-])/g, "\\\\$1");
+  const vis = (el) => {
+    const s = getComputedStyle(el);
+    if (!s || s.display === "none" || s.visibility === "hidden" || parseFloat(s.opacity || "1") < 0.05) return false;
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 && r.right > -500 && r.left < 10000 && r.bottom > -500 && r.top < 20000;
+  };
+  const sel = (el) => {
+    const tag = el.tagName.toLowerCase();
+    if (el.id) return "#" + esc(el.id);
+    const testId = el.getAttribute("data-testid");
+    if (testId) return '[data-testid="' + String(testId).replace(/\\\\/g, "\\\\\\\\").replace(/"/g, '\\\\"') + '"]';
+    if (typeof el.className === "string" && el.className.trim()) {
+      const cls = el.className.trim().split(/\\s+/).find((c) => /^[a-zA-Z_-][a-zA-Z0-9_-]*$/.test(c));
+      if (cls) return tag + "." + esc(cls);
+    }
+    return tag;
+  };
+  const fieldSel = 'input, textarea, select, [contenteditable="true"], [role="combobox"], [role="textbox"]';
+  const extractField = (el) => {
+    const tag = el.tagName.toLowerCase();
+    const type = tag === "input" && el.type ? trim(el.type, 20) : "";
+    const name = trim(el.getAttribute("name"), 40);
+    const placeholder = trim(el.getAttribute("placeholder"), 50);
+    const label = trim(el.getAttribute("aria-label") || el.labels?.[0]?.innerText || "", 50);
+    const value = typeof el.value === "string" && el.value ? trim(el.value, 50) : "";
+    return {
+      selector: sel(el),
+      tag,
+      ...(type ? { type } : {}),
+      ...(name ? { name } : {}),
+      ...(placeholder ? { placeholder } : {}),
+      ...(label ? { label } : {}),
+      ...(value ? { value } : {}),
+    };
+  };
+  const queryAllDeep = (root, selector, out = [], depth = 0) => {
+    if (!root || depth > 8 || !root.querySelectorAll) return out;
+    for (const el of root.querySelectorAll(selector)) out.push(el);
+    for (const el of root.querySelectorAll("*")) {
+      if (el.shadowRoot) queryAllDeep(el.shadowRoot, selector, out, depth + 1);
+    }
+    return out;
+  };
+  const iframes = queryAllDeep(document, "iframe").slice(0, 8).map((f) => ({
+    title: trim(f.getAttribute("title"), 60),
+    id: trim(f.id, 40),
+    src: trim(f.getAttribute("src"), 140),
+  }));
+  const canvases = Array.from(document.querySelectorAll("canvas")).slice(0, 4).map((c) => {
+    const r = c.getBoundingClientRect();
+    const clusters = [];
+    try {
+      const cw = c.width | 0;
+      const ch = c.height | 0;
+      const ctx = cw > 0 && ch > 0 ? c.getContext("2d") : null;
+      if (ctx && r.width > 0 && r.height > 0) {
+        const data = ctx.getImageData(0, 0, cw, ch).data;
+        const scaleX = r.width / cw;
+        const scaleY = r.height / ch;
+        const buckets = {};
+        for (let y = 0; y < ch; y += 2) {
+          for (let x = 0; x < cw; x += 2) {
+            const off = (y * cw + x) * 4;
+            const cr = data[off];
+            const cg = data[off + 1];
+            const cb = data[off + 2];
+            const ca = data[off + 3];
+            if (ca < 128) continue;
+            if (cr > 235 && cg > 235 && cb > 235) continue;
+            if (Math.max(cr, cg, cb) - Math.min(cr, cg, cb) < 28) continue;
+            const qr = Math.round(cr / 32) * 32;
+            const qg = Math.round(cg / 32) * 32;
+            const qb = Math.round(cb / 32) * 32;
+            const key = qr + "," + qg + "," + qb;
+            const px = r.left + x * scaleX;
+            const py = r.top + y * scaleY;
+            const b = buckets[key] || { n: 0, sx: 0, sy: 0, x0: px, y0: py, x1: px, y1: py };
+            b.n += 1;
+            b.sx += px;
+            b.sy += py;
+            if (px < b.x0) b.x0 = px;
+            if (py < b.y0) b.y0 = py;
+            if (px > b.x1) b.x1 = px;
+            if (py > b.y1) b.y1 = py;
+            buckets[key] = b;
+          }
+        }
+        const ranked = Object.entries(buckets)
+          .filter((e) => e[1].n >= 20)
+          .sort((a, b) => b[1].n - a[1].n)
+          .slice(0, 5);
+        for (const [rgb, b] of ranked) {
+          clusters.push({
+            rgb,
+            cx: Math.round(b.sx / b.n),
+            cy: Math.round(b.sy / b.n),
+            x0: Math.round(b.x0),
+            y0: Math.round(b.y0),
+            x1: Math.round(b.x1),
+            y1: Math.round(b.y1),
+            n: b.n,
+          });
+        }
+      }
+    } catch {}
+    return {
+      id: trim(c.id, 40),
+      coordSpace: "viewport",
+      x: Math.round(r.left),
+      y: Math.round(r.top),
+      width: Math.round(r.width),
+      height: Math.round(r.height),
+      ...(clusters.length ? { clusters } : {}),
+    };
+  });
+  const scrollables = [];
+  for (const el of document.querySelectorAll("div, section, main, aside, ul, ol, table, tbody, [role='list'], [role='grid'], [role='listbox']")) {
+    if (el === document.documentElement || el === document.body || el.scrollHeight <= el.clientHeight + 20) continue;
+    const s = getComputedStyle(el);
+    if (!/(auto|scroll|overlay)/.test(s.overflowY) && el.scrollHeight <= el.clientHeight + 60) continue;
+    if (!vis(el)) continue;
+    scrollables.push({
+      selector: sel(el),
+      tag: el.tagName.toLowerCase(),
+      scrollHeight: Math.round(el.scrollHeight),
+      clientHeight: Math.round(el.clientHeight),
+      scrollTop: Math.round(el.scrollTop),
+      ...(scrollables.length < 3 ? { sample: String(el.innerText || "").replace(/[^\\S\\n]+/g, " ").replace(/\\n{2,}/g, "\\n").trim().slice(0, 160) } : {}),
+    });
+    if (scrollables.length >= 6) break;
+  }
+  const overlayCandidates = Array.from(document.querySelectorAll('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [aria-modal="true"], .MuiDialog-root, .MuiModal-root, .MuiPopper-root, .MuiPopover-root'))
+    .filter((el) => vis(el));
+  const leafOverlays = overlayCandidates.filter((el) => !overlayCandidates.some((other) => other !== el && el.contains(other)));
+  const overlays = [];
+  const seenFields = new Set();
+  const fields = [];
+  const pushField = (el) => {
+    if (seenFields.has(el) || !vis(el) || fields.length >= 25) return;
+    seenFields.add(el);
+    fields.push(extractField(el));
+  };
+  for (const ov of leafOverlays.slice(-2).reverse()) {
+    const text = trim(ov.innerText, 260);
+    const buttons = [];
+    for (const b of ov.querySelectorAll('button, [role="button"], [role="menuitem"], [role="option"]')) {
+      if (!vis(b)) continue;
+      const t = trim(b.getAttribute("aria-label") || b.innerText || b.textContent, 50);
+      if (t && !buttons.includes(t)) buttons.push(t);
+      if (buttons.length >= 12) break;
+    }
+    const inputs = [];
+    for (const inp of ov.querySelectorAll(fieldSel)) {
+      pushField(inp);
+      if (vis(inp) && inputs.length < 8) inputs.push(extractField(inp));
+    }
+    if (text || buttons.length || inputs.length) {
+      overlays.push({
+        role: trim(ov.getAttribute("role") || ov.tagName.toLowerCase(), 30),
+        ...(text ? { text } : {}),
+        ...(buttons.length ? { buttons } : {}),
+        ...(inputs.length ? { inputs } : {}),
+      });
+    }
+  }
+  for (const el of document.querySelectorAll(fieldSel)) {
+    pushField(el);
+    if (fields.length >= 25) break;
+  }
+  return {
+    url: location.href,
+    title: trim(document.title, 80),
+    ...(overlays.length ? { overlays } : {}),
+    ...(iframes.length ? { iframes } : {}),
+    ...(canvases.length ? { canvases } : {}),
+    ...(scrollables.length ? { scrollables } : {}),
+    ...(fields.length ? { fields } : {}),
+  };
+})()`;
+
 /**
- * Persistent VM session for `browser_run`, retaining top-level bindings and active tab
+ * Inspect a single tab's compact AX tree + interactive DOM metadata directly
+ * without spinning up a VM script session.
+ * @param {any} browser
+ * @param {number|string|null|undefined} tabId
+ * @param {{maxLines?:number, max_lines?:number, mode?:string, collapseRepeated?:boolean, collapse_repeated?:boolean}} [opts]
+ */
+export async function inspectTabDigest(browser, tabId, opts = {}) {
+  const maxLines = opts?.maxLines ?? opts?.max_lines ?? 260;
+  const tid = tabId ?? browser?.activeTabId ?? null;
+  const [ariaRes, evalRes] = await Promise.all([
+    browser.ariaSnapshot({
+      ...(tid != null ? { tabId: tid } : {}),
+      maxLines,
+      mode: opts?.mode ?? "compact",
+      refs: true,
+      collapseRepeated: opts?.collapseRepeated ?? opts?.collapse_repeated,
+    }),
+    browser.evaluate(INSPECT_META_EXPRESSION, {
+      ...(tid != null ? { tabId: tid } : {}),
+    }).catch(() => null),
+  ]);
+  const resolvedId = tid ?? ariaRes?.tab_id ?? null;
+  const meta = evalRes?.value && typeof evalRes.value === "object" ? evalRes.value : {};
+  const out = {
+    tab_id: resolvedId != null ? String(resolvedId) : null,
+    ...meta,
+    aria: ariaRes?.text ?? "",
+  };
+  Object.defineProperty(out, "toString", {
+    value: () => JSON.stringify(out),
+    enumerable: false,
+    configurable: true,
+  });
+  return out;
+}
+
+/**
+ * Persistent VM session for \`browser_run\`, retaining top-level bindings and active tab
  * state across turns while isolating host globals and enforcing read-only page evaluation.
  */
 export class BrowserScriptSession {
@@ -316,14 +552,29 @@ export class BrowserScriptSession {
     return promise;
   }
 
-  #guard(fn, label = null, { trackActiveTab = true } = {}) {
+  #isCountedAction(label) {
+    if (!label) return false;
+    const s = String(label);
+    if (
+      s === "url" || s === "title" || s === "listTabs" || s === "waitForUiSettle" ||
+      s === "networkLogs" || s.startsWith("dev.") ||
+      /^locator\.(boundingBox|eval|evalAll|isVisible|isEnabled|isChecked|count|textContent|innerText|inputValue|getAttribute|innerHTML|allTextContents|allInnerTexts|sourceLocation|waitFor)\b/.test(s)
+    ) {
+      return false;
+    }
+    return true;
+  }
+
+  #guard(fn, label = null, { trackActiveTab = true, countAction } = {}) {
     const run = this.#requireRun();
     if (label) run.lastAction = label;
+    const shouldCount = countAction !== undefined ? Boolean(countAction) : this.#isCountedAction(label);
     const promise = (async () => {
       const res = await fn(run.browser);
       if (run.aborted || run !== this.activeRun) {
         throw new Error(this.#timeoutMessage(run));
       }
+      if (shouldCount) run.actionCount += 1;
       if (res && typeof res === "object" && res.tab_id != null) {
         const tid = String(res.tab_id);
         run.touchedTabs.add(tid);
@@ -449,6 +700,7 @@ export class BrowserScriptSession {
           : {}),
         clip: opts.clip,
         scale: opts.scale ?? "css",
+        labels: opts.labels === true,
       }), "saveScreenshot", { trackActiveTab: fixedTabId === null });
     const buf = Buffer.from(cap.data, "base64");
     await mkdir(path.dirname(target), { recursive: true });
@@ -576,9 +828,9 @@ export class BrowserScriptSession {
         const steps = [];
         if (visible === true) steps.push("visible=true");
         else if (visible === false) steps.push("visible=false");
-        if (hasText instanceof RegExp) steps.push(`has-text=/${hasText.source}/${hasText.flags}`);
+        if (types.isRegExp(hasText)) steps.push(`has-text=/${hasText.source}/${hasText.flags}`);
         else if (hasText !== undefined) steps.push(`has-text=${JSON.stringify(String(hasText))}`);
-        if (hasNotText instanceof RegExp) steps.push(`has-not-text=/${hasNotText.source}/${hasNotText.flags}`);
+        if (types.isRegExp(hasNotText)) steps.push(`has-not-text=/${hasNotText.source}/${hasNotText.flags}`);
         else if (hasNotText !== undefined) steps.push(`has-not-text=${JSON.stringify(String(hasNotText))}`);
         if (has) steps.push(`has=(${has?.selector ?? String(has)})`);
         if (hasNot) steps.push(`has-not=(${hasNot?.selector ?? String(hasNot)})`);
@@ -596,11 +848,29 @@ export class BrowserScriptSession {
         clickCount: opts?.clickCount ?? opts?.click_count ?? 1,
         button: opts?.button ?? opts?.mouse_button ?? "left",
         modifiers: opts?.modifiers,
+        delay: opts?.delay ?? opts?.holdMs ?? 0,
         force: opts?.force === true,
         timeoutMs: timeoutOpt(opts),
         settle: opts?.settle ?? false,
       }), `locator.click(${selector})`, guardOpts),
       dblclick: (opts = {}) => self.click({ ...opts, clickCount: 2 }),
+      clickIfVisible: async (opts = {}) => {
+        const target = (selector.endsWith(" >> first") || selector.endsWith(" >> last") || / >> nth=-?\d+$/.test(selector))
+          ? self
+          : self.first();
+        try {
+          await target.click({
+            ...opts,
+            timeout: opts?.timeout ?? opts?.timeoutMs ?? opts?.timeout_ms ?? 800,
+          });
+          return true;
+        } catch (err) {
+          if (["not_found", "not_visible", "disabled", "covered"].includes(err?.code)) {
+            return false;
+          }
+          throw err;
+        }
+      },
       fill: (value, opts = {}) => this.#guard((b) => b.locatorFill(selector, String(value), {
         tabId: tabFor(opts),
         frame: opts?.frame ?? frame ?? undefined,
@@ -627,9 +897,21 @@ export class BrowserScriptSession {
         frame: opts?.frame ?? frame ?? undefined,
         force: opts?.force === true,
         timeoutMs: timeoutOpt(opts),
-        sequentially: false,
+        sequentially: opts?.sequentially ?? true,
+        delayMs: opts?.delay ?? opts?.delayMs ?? 0,
         settle: opts?.settle ?? false,
       }), `locator.type(${selector})`, guardOpts),
+      selectText: (needleOrOpts, opts = {}) => {
+        const isNeedle = typeof needleOrOpts === "string";
+        const needle = isNeedle ? needleOrOpts : (needleOrOpts?.text ?? needleOrOpts?.needle ?? null);
+        const cfg = isNeedle ? opts : (needleOrOpts ?? {});
+        return this.#guard((b) => b.locatorSelectText(selector, needle, {
+          tabId: tabFor(cfg),
+          frame: cfg?.frame ?? frame ?? undefined,
+          force: cfg?.force === true,
+          timeoutMs: timeoutOpt(cfg),
+        }), `locator.selectText(${selector})`, guardOpts);
+      },
       pressSequentially: (text, opts = {}) => this.#guard((b) => b.locatorType(selector, String(text), {
         tabId: tabFor(opts),
         frame: opts?.frame ?? frame ?? undefined,
@@ -676,6 +958,26 @@ export class BrowserScriptSession {
         force: opts?.force === true,
         timeoutMs: timeoutOpt(opts),
       }), `locator.hover(${selector})`, guardOpts),
+      dragTo: async (target, opts = {}) => {
+        const targetLoc = (target && typeof target.boundingBox === "function")
+          ? target
+          : this.#createLocator([String(target)], frame, boundTabId);
+        const [src, dst] = await Promise.all([
+          self.boundingBox(opts),
+          targetLoc.boundingBox(opts),
+        ]);
+        if (!src || !dst) {
+          throw new Error(`dragTo could not resolve boundingBox for ${selector}`);
+        }
+        return await this.#guard((b) => b.drag({
+          tabId: tabFor(opts),
+          fromX: src.x + src.width / 2,
+          fromY: src.y + src.height / 2,
+          toX: dst.x + dst.width / 2,
+          toY: dst.y + dst.height / 2,
+          steps: opts?.steps ?? 10,
+        }), `locator.dragTo(${selector})`, guardOpts);
+      },
       screenshot: (opts = {}) => {
         const format = opts?.format ?? opts?.type ?? "jpeg";
         if (typeof opts?.path === "string" && opts.path.length > 0) {
@@ -707,6 +1009,45 @@ export class BrowserScriptSession {
         frame: opts?.frame ?? frame ?? undefined,
         timeoutMs: timeoutOpt(opts),
       }), `locator.scrollIntoViewIfNeeded(${selector})`, guardOpts),
+      scrollTo: (topOrOpts = {}, left = undefined, opts = {}) => {
+        const cfg = typeof topOrOpts === "number"
+          ? { top: topOrOpts, ...(typeof left === "number" ? { left } : {}), ...(opts || {}) }
+          : (topOrOpts || {});
+        return this.#guard((b) => b.locatorScroll(selector, {
+          tabId: tabFor(cfg),
+          frame: cfg?.frame ?? frame ?? undefined,
+          mode: "to",
+          top: cfg?.top ?? cfg?.y,
+          left: cfg?.left ?? cfg?.x,
+          force: cfg?.force === true,
+          timeoutMs: timeoutOpt(cfg),
+        }), `locator.scrollTo(${selector})`, guardOpts);
+      },
+      scrollBy: (dxOrOpts = {}, dy = undefined, opts = {}) => {
+        const cfg = typeof dxOrOpts === "number"
+          ? { deltaX: dxOrOpts, deltaY: typeof dy === "number" ? dy : 0, ...(opts || {}) }
+          : (dxOrOpts || {});
+        return this.#guard((b) => b.locatorScroll(selector, {
+          tabId: tabFor(cfg),
+          frame: cfg?.frame ?? frame ?? undefined,
+          mode: "by",
+          deltaX: cfg?.deltaX ?? cfg?.x ?? 0,
+          deltaY: cfg?.deltaY ?? cfg?.y ?? 0,
+          force: cfg?.force === true,
+          timeoutMs: timeoutOpt(cfg),
+        }), `locator.scrollBy(${selector})`, guardOpts);
+      },
+      scrollCollect: (opts = {}) => this.#guard((b) => b.locatorScrollCollect(selector, {
+        tabId: tabFor(opts),
+        frame: opts?.frame ?? frame ?? undefined,
+        stepRatio: opts?.stepRatio,
+        maxSteps: opts?.maxSteps,
+        maxLines: opts?.maxLines,
+        waitMs: opts?.waitMs,
+        itemSelector: opts?.itemSelector,
+        force: opts?.force === true,
+        timeoutMs: timeoutOpt(opts),
+      }), `locator.scrollCollect(${selector})`, guardOpts),
       setInputFiles: (files, opts = {}) => this.#guard((b) => b.uploadFiles(files, {
         tabId: tabFor(opts),
         selector,
@@ -786,8 +1127,17 @@ export class BrowserScriptSession {
         timeoutMs: timeoutOpt(opts),
       }), `locator.boundingBox(${selector})`, guardOpts)) ?? null,
       innerHTML: (opts = {}) => self.evaluate((el) => el.innerHTML, opts),
+      sourceLocation: (opts = {}) => this.#guard((b) => b.locatorSourceLocation(selector, {
+        tabId: tabFor(opts),
+        frame: opts?.frame ?? frame ?? undefined,
+        timeoutMs: timeoutOpt(opts),
+      }), `locator.sourceLocation(${selector})`, guardOpts),
       frameLocator: (sub) => this.#createFrameLocator(
         frame ? `${frame} >> ${selector} >> ${String(sub)}` : `${selector} >> ${String(sub)}`,
+        boundTabId,
+      ),
+      contentFrame: () => this.#createFrameLocator(
+        frame ? `${frame} >> ${selector}` : selector,
         boundTabId,
       ),
       evaluate: async (...args) => {
@@ -813,13 +1163,16 @@ export class BrowserScriptSession {
           hasArg: parsed.hasArg,
         }), `locator.evaluateAll(${selector})`, guardOpts)).value;
       },
-      ariaSnapshot: async (opts = {}) => (await this.#guard((b) => b.locatorAriaSnapshot(selector, {
-        tabId: tabFor(opts),
-        frame: opts?.frame ?? frame ?? undefined,
-        maxLines: opts?.maxLines ?? opts?.max_lines ?? 2_000,
-        mode: opts?.mode ?? "compact",
-        timeoutMs: timeoutOpt(opts),
-      }), `locator.ariaSnapshot(${selector})`, guardOpts)).text,
+      ariaSnapshot: async (opts = {}) => {
+        if (this.activeRun) this.activeRun.inspectedState = true;
+        return (await this.#guard((b) => b.locatorAriaSnapshot(selector, {
+          tabId: tabFor(opts),
+          frame: opts?.frame ?? frame ?? undefined,
+          maxLines: opts?.maxLines ?? opts?.max_lines ?? 2_000,
+          mode: opts?.mode ?? "compact",
+          timeoutMs: timeoutOpt(opts),
+        }), `locator.ariaSnapshot(${selector})`, guardOpts)).text;
+      },
     };
     return self;
   }
@@ -890,6 +1243,7 @@ export class BrowserScriptSession {
       goForward: (opts) => tabApi.forward(opts),
       reload: (opts) => self.#guard((b) => b.reload(resolveTab(opts)), "reload", guardOpts),
       viewportSize: (opts = {}) => tabApi.evaluate("({ width: window.innerWidth, height: window.innerHeight })", opts),
+      frames: (opts = {}) => self.#guard((b) => b.evaluate(resolveTab(opts), "([{ name: '', id: '', title: document.title || '', url: location.href, src: location.href, isMain: true }, ...Array.from(document.querySelectorAll('iframe,frame')).map((f, i) => ({ index: i, name: f.getAttribute('name') || '', id: f.id || '', title: f.getAttribute('title') || '', src: f.getAttribute('src') || '', url: f.src || '' }))])"), "frames", guardOpts),
       expectNavigation: async (action, opts = {}) => {
         const targetTab = resolveTab(opts);
         return self.#guard((b) => b.expectNavigation(action, {
@@ -899,18 +1253,22 @@ export class BrowserScriptSession {
           timeoutMs: self.#clampTimeout(opts?.timeout ?? opts?.timeoutMs ?? opts?.timeout_ms ?? 15_000),
         }), "expectNavigation", guardOpts);
       },
-      getState: (opts = {}) => self.#guard((b) => b.getState(resolveTab(opts), {
-        screenshot: opts?.screenshot === true,
-        fullPage: opts?.fullPage ?? opts?.full_page ?? false,
-        format: opts?.format ?? "jpeg",
-        quality: opts?.quality ?? 75,
-        diff: opts?.full !== true && opts?.disableDiffing !== true,
-        full: opts?.full === true || opts?.disableDiffing === true,
-        mode: opts?.mode ?? "full",
-        maxLines: opts?.maxLines ?? opts?.max_lines ?? 2_000,
-      }), "getState", guardOpts),
+      getState: (opts = {}) => {
+        if (self.activeRun) self.activeRun.inspectedState = true;
+        return self.#guard((b) => b.getState(resolveTab(opts), {
+          screenshot: opts?.screenshot === true,
+          fullPage: opts?.fullPage ?? opts?.full_page ?? false,
+          format: opts?.format ?? "jpeg",
+          quality: opts?.quality ?? 75,
+          diff: opts?.full !== true && opts?.disableDiffing !== true,
+          full: opts?.full === true || opts?.disableDiffing === true,
+          mode: opts?.mode ?? "compact",
+          maxLines: opts?.maxLines ?? opts?.max_lines ?? 2_000,
+        }), "getState", guardOpts);
+      },
       state: (opts = {}) => tabApi.getState(opts),
       ariaSnapshot: async (opts = {}) => {
+        if (self.activeRun) self.activeRun.inspectedState = true;
         if (opts && typeof opts === "object" && opts.selector) {
           return tabApi.locator(String(opts.selector)).ariaSnapshot(opts);
         }
@@ -918,7 +1276,23 @@ export class BrowserScriptSession {
           tabId: resolveTab(opts),
           maxLines: opts?.maxLines ?? opts?.max_lines ?? 2_000,
           mode: opts?.mode ?? "compact",
+          refs: opts?.refs === true,
+          collapseRepeated: opts?.collapseRepeated ?? opts?.collapse_repeated,
         }), "ariaSnapshot", guardOpts)).text;
+      },
+      snapshot: (opts = {}) => tabApi.ariaSnapshot({
+        ...opts,
+        mode: opts?.mode ?? "interactive",
+        refs: opts?.refs !== false,
+        maxLines: opts?.maxLines ?? opts?.max_lines ?? 400,
+      }),
+      inspect: async (opts = {}) => {
+        if (self.activeRun) self.activeRun.inspectedState = true;
+        return await self.#guard(
+          (b) => inspectTabDigest(b, resolveTab(opts), opts),
+          "inspect",
+          guardOpts,
+        );
       },
       screenshot: (opts = {}) => {
         const format = opts?.format ?? opts?.type ?? "jpeg";
@@ -934,6 +1308,7 @@ export class BrowserScriptSession {
             : {}),
           clip: opts?.clip,
           scale: opts?.scale ?? "css",
+          labels: opts?.labels === true,
         }), "screenshot", guardOpts);
       },
       elementScreenshot: (selector, opts = {}) => self.#guard((b) => b.elementScreenshot(selector, {
@@ -950,6 +1325,7 @@ export class BrowserScriptSession {
       }), `elementScreenshot(${selector})`, guardOpts),
       saveScreenshot: (filePath, opts = {}) => self.#saveScreenshot(filePath, opts, boundId),
       getContent: async (opts) => {
+        if (self.activeRun) self.activeRun.inspectedState = true;
         const format = typeof opts === "string" ? opts : opts?.format;
         const maxChars = typeof opts === "object" && opts ? (opts.maxChars ?? opts.max_chars) : undefined;
         const passOpts = (format || maxChars !== undefined)
@@ -966,13 +1342,17 @@ export class BrowserScriptSession {
       assets: {
         list: (opts = {}) => self.#guard((b) => b.listPageAssets(resolveTab(opts), opts), "assets.list", guardOpts),
       },
-      domSnapshot: (opts = {}) => self.#guard((b) => b.domSnapshot({
-        tabId: resolveTab(opts),
-        maxChars: opts?.maxChars ?? opts?.max_chars ?? 24_000,
-        maxLines: opts?.maxLines ?? opts?.max_lines ?? 2_000,
-        format: opts?.format ?? "dom",
-      }), "domSnapshot", guardOpts),
+      domSnapshot: (opts = {}) => {
+        if (self.activeRun) self.activeRun.inspectedState = true;
+        return self.#guard((b) => b.domSnapshot({
+          tabId: resolveTab(opts),
+          maxChars: opts?.maxChars ?? opts?.max_chars ?? 24_000,
+          maxLines: opts?.maxLines ?? opts?.max_lines ?? 2_000,
+          format: opts?.format ?? "dom",
+        }), "domSnapshot", guardOpts);
+      },
       inspectElement: (x, y, opts) => self.#guard((b) => b.inspectElement(x, y, { tabId: resolveTab(opts) }), "inspectElement", guardOpts),
+      sourceLocation: (selector, opts = {}) => tabApi.locator(selector).sourceLocation(opts),
       consoleLogs: (opts = {}) => self.#guard((b) => b.consoleLogs({
         tabId: resolveTab(opts),
         levels: opts?.levels,
@@ -1006,20 +1386,37 @@ export class BrowserScriptSession {
       resetViewport: (opts = {}) => self.#guard((b) => b.resetViewport(resolveTab(opts)), "resetViewport", guardOpts),
       keyboard: {
         press: (key, opts) => tabApi.press(key, opts),
-        type: (text, opts) => tabApi.type(text, opts),
-        insertText: (text, opts) => tabApi.type(text, opts),
+        down: (key, opts = {}) => self.#guard((b) => b.keyboardDown(String(key), { tabId: resolveTab(opts) }), "keyboard.down", guardOpts),
+        up: (key, opts = {}) => self.#guard((b) => b.keyboardUp(String(key), { tabId: resolveTab(opts) }), "keyboard.up", guardOpts),
+        type: (text, opts = {}) => tabApi.type(text, { keyEvents: true, ...opts }),
+        insertText: (text, opts = {}) => tabApi.type(text, { keyEvents: false, ...opts }),
       },
       mouse: {
-        move: (x, y, opts) => tabApi.hover({ x, y }, opts),
-        click: (x, y, opts) => tabApi.click({ x, y }, opts),
-        wheel: (dx, dy, opts = {}) => tabApi.scroll((Number(dy) || 0) >= 0 ? "down" : "up", {
-          ...opts,
-          pages: Math.max(1, Math.round(Math.abs(Number(dy) || 500) / 500)),
-        }),
+        move: (x, y, opts = {}) => self.#guard((b) => b.mouseMove(Number(x), Number(y), {
+          tabId: resolveTab(opts),
+          steps: opts?.steps ?? 1,
+        }), "mouse.move", guardOpts),
+        down: (opts = {}) => self.#guard((b) => b.mouseDown({
+          tabId: resolveTab(opts),
+          button: opts?.button ?? opts?.mouse_button ?? "left",
+          clickCount: opts?.clickCount ?? opts?.click_count ?? 1,
+        }), "mouse.down", guardOpts),
+        up: (opts = {}) => self.#guard((b) => b.mouseUp({
+          tabId: resolveTab(opts),
+          button: opts?.button ?? opts?.mouse_button ?? "left",
+          clickCount: opts?.clickCount ?? opts?.click_count ?? 1,
+        }), "mouse.up", guardOpts),
+        click: (x, y, opts = {}) => tabApi.click({ x: Number(x), y: Number(y), ...opts }),
+        dblclick: (x, y, opts = {}) => tabApi.click({ x: Number(x), y: Number(y), clickCount: 2, ...opts }),
+        wheel: (dx, dy, opts = {}) => self.#guard((b) => b.mouseWheel(Number(dx) || 0, Number(dy) || 0, {
+          tabId: resolveTab(opts),
+          x: opts?.x,
+          y: opts?.y,
+        }), "mouse.wheel", guardOpts),
       },
       on: (eventName, handler) => {
-        if (eventName !== "console" && eventName !== "pageerror") {
-          throw new Error(`Unsupported page event listener: ${String(eventName)} (supported: console, pageerror)`);
+        if (eventName !== "console" && eventName !== "pageerror" && eventName !== "dialog") {
+          throw new Error(`Unsupported page event listener: ${String(eventName)} (supported: console, pageerror, dialog)`);
         }
         if (typeof handler !== "function") return tabApi;
         const run = self.#requireRun();
@@ -1037,14 +1434,36 @@ export class BrowserScriptSession {
             });
           } else if (eventName === "pageerror" && ev.kind === "pageerror") {
             handler(ev.error ?? new Error(ev.entry?.message || "Page error"));
+          } else if (eventName === "dialog" && ev.kind === "dialog") {
+            const dialogObj = {
+              type: () => ev.dialog?.type ?? "alert",
+              message: () => ev.dialog?.message ?? "",
+              defaultValue: () => ev.dialog?.defaultPrompt ?? "",
+              accept: (promptText) => Promise.resolve(run.browser.handleDialog({
+                tabId: ev.tabId,
+                accept: true,
+                ...(promptText !== undefined ? { promptText: String(promptText) } : {}),
+              })).catch(() => {}),
+              dismiss: () => Promise.resolve(run.browser.handleDialog({ tabId: ev.tabId, accept: false })).catch(() => {}),
+            };
+            Promise.resolve(handler(dialogObj)).catch(() => {});
           }
         });
         run.eventCleanups.set(handler, unsub);
         const activeId = boundId ?? self.#activeTabId();
         if (activeId != null && run.browser.attached.has(Number(activeId))) {
-          void run.browser.enableRuntime(activeId).catch(() => {});
+          if (eventName === "dialog") void run.browser.enablePage(activeId).catch(() => {});
+          else void run.browser.enableRuntime(activeId).catch(() => {});
         }
         return tabApi;
+      },
+      once: (eventName, handler) => {
+        if (typeof handler !== "function") return tabApi;
+        const wrapper = (arg) => {
+          tabApi.off(eventName, wrapper);
+          return handler(arg);
+        };
+        return tabApi.on(eventName, wrapper);
       },
       off: (_eventName, handler) => {
         const run = self.activeRun;
@@ -1065,6 +1484,7 @@ export class BrowserScriptSession {
           tabId: resolveTab(parsed.opts),
           arg: parsed.arg,
           hasArg: parsed.hasArg,
+          world: parsed.opts?.world,
         }), "evaluate", guardOpts);
         return res?.value;
       },
@@ -1094,7 +1514,8 @@ export class BrowserScriptSession {
             settle: opts?.settle ?? false,
           }), "click(point)", guardOpts);
         }
-        if (isLocatorLike(target)) {
+        const normalizedRef = normalizeElementRef(target);
+        if (normalizedRef === null && isLocatorLike(target)) {
           return self.#guard((b) => b.locatorClick(target, {
             tabId,
             frame: opts?.frame,
@@ -1106,7 +1527,8 @@ export class BrowserScriptSession {
             settle: opts?.settle ?? false,
           }), `click(${target})`, guardOpts);
         }
-        return self.#guard((b) => b.click(target, {
+        const resolvedIndex = normalizedRef ?? target;
+        return self.#guard((b) => b.click(resolvedIndex, {
           tabId,
           clickCount: opts?.clickCount ?? opts?.click_count ?? 1,
           button: opts?.button ?? opts?.mouse_button ?? "left",
@@ -1124,9 +1546,198 @@ export class BrowserScriptSession {
         timeoutMs: opts?.timeout ?? opts?.timeoutMs ?? opts?.timeout_ms,
         settle: opts?.settle ?? false,
       }), `locatorClick(${selector})`, guardOpts),
+      clickAny: (nameOrRegex, opts = {}) => self.#guard((b) => {
+        if (typeof b.locatorClickAny === "function") {
+          return b.locatorClickAny(nameOrRegex, {
+            tabId: resolveTab(opts),
+            frame: opts?.frame,
+            exact: opts?.exact === true,
+            force: opts?.force === true,
+            timeoutMs: opts?.timeout ?? opts?.timeoutMs ?? opts?.timeout_ms,
+            settle: opts?.settle ?? false,
+            delay: opts?.delay ?? opts?.holdMs ?? 0,
+          });
+        }
+        const isRe = types.isRegExp(nameOrRegex);
+        const sel = isRe
+          ? `any=/${nameOrRegex.source}/${nameOrRegex.flags}`
+          : `any=${JSON.stringify(String(nameOrRegex ?? ""))}[exact=${opts?.exact === true ? "true" : "false"}]`;
+        return b.locatorClick(sel, {
+          tabId: resolveTab(opts),
+          frame: opts?.frame,
+          force: opts?.force === true,
+          timeoutMs: opts?.timeout ?? opts?.timeoutMs ?? opts?.timeout_ms,
+          settle: opts?.settle ?? false,
+          delay: opts?.delay ?? opts?.holdMs ?? 0,
+        });
+      }, `clickAny(${String(nameOrRegex)})`, guardOpts),
+      waitForUiSettle: (opts = {}) => self.#guard((b) => {
+        if (typeof b.waitForDomQuiet === "function") {
+          return b.waitForDomQuiet(resolveTab(opts), {
+            timeoutMs: opts?.timeout ?? opts?.timeoutMs ?? opts?.timeout_ms ?? 600,
+            quietMs: opts?.quietMs ?? opts?.quiet_ms ?? 120,
+          });
+        }
+        return Promise.resolve({ tab_id: String(resolveTab(opts) ?? "1"), ok: true, settled: true, elapsedMs: 0, timedOut: false });
+      }, "waitForUiSettle", { ...guardOpts, countAction: false }),
+      fillForm: async (fields, opts = {}) => {
+        const continueOnError = opts?.continueOnError === true;
+        const perTimeout = opts?.timeout ?? opts?.timeoutMs ?? opts?.timeout_ms ?? 1_500;
+        const pairs = Array.isArray(fields)
+          ? fields.map((item) => Array.isArray(item) ? [item[0], item[1]] : [item?.target ?? item?.selector ?? item?.label, item?.value])
+          : (fields && typeof fields === "object" ? Object.entries(fields) : []);
+        const filled = [];
+        const failed = [];
+        const fillOne = async (rawTarget, rawVal) => {
+          const t = String(rawTarget ?? "").trim();
+          const val = String(rawVal ?? "");
+          const isExplicit = /^(#|\.|\[|css=|role=|text=|label=|placeholder=|testid=|alt=|title=|any=)/.test(t);
+          if (isExplicit) {
+            await tabApi.locator(t).fill(val, { timeout: perTimeout });
+            return;
+          }
+          const tryFill = (loc, ms) => loc.first().fill(val, { timeout: ms });
+          try {
+            await tryFill(tabApi.getByLabel(t, { exact: false }), Math.min(perTimeout, 900));
+            return;
+          } catch (err) {
+            if (!["not_found", "not_visible"].includes(err?.code)) throw err;
+          }
+          try {
+            await tryFill(tabApi.getByPlaceholder(t, { exact: false }), Math.min(perTimeout, 900));
+            return;
+          } catch (err) {
+            if (!["not_found", "not_visible"].includes(err?.code)) throw err;
+          }
+          const escAttr = JSON.stringify(t);
+          await tryFill(
+            tabApi.locator(`css=input[name=${escAttr}],textarea[name=${escAttr}],input[aria-label*=${escAttr} i],textarea[aria-label*=${escAttr} i]`),
+            Math.min(perTimeout, 800),
+          );
+        };
+        for (const [key, val] of pairs) {
+          try {
+            await fillOne(key, val);
+            filled.push(String(key));
+          } catch (err) {
+            if (self.activeRun) self.activeRun.stepFailures += 1;
+            failed.push({ key: String(key), error: err instanceof Error ? err.message : String(err) });
+            if (!continueOnError) break;
+          }
+        }
+        return { ok: failed.length === 0, filled, failed };
+      },
+      runSteps: async (steps = [], opts = {}) => {
+        const list = Array.isArray(steps) ? steps : [];
+        const stopOnError = opts?.stopOnError !== false;
+        const inspectOnStop = opts?.inspectOnStop !== false;
+        const settleMs = Math.max(0, Number(opts?.settleMs ?? 100));
+        const results = [];
+        const isExplicitSel = (s) => typeof s === "string" && /^(#|\.|\[|css=|role=|text=|label=|placeholder=|testid=|alt=|title=|any=)/.test(s.trim());
+        const resolveClickTarget = (target, stepOpts) => {
+          const ref = normalizeElementRef(target);
+          if (ref !== null || isLocatorLike(target)) return tabApi.click(target, stepOpts);
+          return tabApi.locator(String(target)).click(stepOpts);
+        };
+        for (let i = 0; i < list.length; i++) {
+          const step = list[i] && typeof list[i] === "object" ? list[i] : { action: String(list[i] || "") };
+          const action = String(step.action || step.type || "").trim();
+          const stepOpts = step.opts && typeof step.opts === "object" ? step.opts : {};
+          const target = step.target ?? step.selector ?? step.name;
+          try {
+            let out;
+            if (action === "goto") {
+              out = await tabApi.goto(step.url ?? target, stepOpts);
+            } else if (action === "fill") {
+              if (isExplicitSel(target)) {
+                out = await tabApi.locator(target).fill(String(step.value ?? ""), stepOpts);
+              } else {
+                const fRes = await tabApi.fillForm([[target, step.value ?? ""]], { continueOnError: false, timeoutMs: stepOpts.timeoutMs });
+                if (!fRes.ok) {
+                  throw new Error(fRes.failed[0]?.error || `fillForm failed for ${String(target)}`);
+                }
+                out = fRes;
+              }
+            } else if (action === "fillForm") {
+              out = await tabApi.fillForm(step.fields ?? step.values ?? target, stepOpts);
+              if (!out.ok) throw new Error(out.failed.map((f) => `${f.key}: ${f.error}`).join("; "));
+            } else if (action === "click") {
+              out = await resolveClickTarget(target, stepOpts);
+            } else if (action === "clickAny") {
+              out = await tabApi.clickAny(target, { ...(step.exact !== undefined ? { exact: step.exact } : {}), ...stepOpts });
+            } else if (action === "clickIfVisible") {
+              out = isLocatorLike(target)
+                ? await target.clickIfVisible(stepOpts)
+                : await tabApi.locator(String(target)).clickIfVisible(stepOpts);
+            } else if (action === "select" || action === "selectOption") {
+              out = await tabApi.locator(String(target)).selectOption(step.value ?? step.values, stepOpts);
+            } else if (action === "check") {
+              out = await tabApi.locator(String(target)).check(stepOpts);
+            } else if (action === "uncheck") {
+              out = await tabApi.locator(String(target)).uncheck(stepOpts);
+            } else if (action === "press") {
+              out = target ? await tabApi.locator(String(target)).press(step.key ?? step.value, stepOpts) : await tabApi.press(step.key ?? step.value, stepOpts);
+            } else if (action === "type" || action === "pressSequentially") {
+              out = target ? await tabApi.locator(String(target)).pressSequentially(String(step.value ?? ""), stepOpts) : await tabApi.type(String(step.value ?? ""), stepOpts);
+            } else if (action === "hover") {
+              out = await tabApi.locator(String(target)).hover(stepOpts);
+            } else if (action === "dragTo") {
+              out = await tabApi.locator(String(step.from ?? step.source ?? target)).dragTo(step.to ?? step.dest ?? step.destination, stepOpts);
+            } else if (action === "scrollBy") {
+              out = await tabApi.scrollBy(step.deltaX ?? step.x ?? 0, step.deltaY ?? step.y ?? 400, stepOpts);
+            } else if (action === "scrollTo") {
+              out = await tabApi.scrollTo({ top: step.top ?? step.y ?? 0, left: step.left ?? step.x ?? 0, ...stepOpts });
+            } else if (action === "waitFor") {
+              out = step.selector ? await tabApi.locator(step.selector).waitFor(stepOpts) : await tabApi.waitFor({ ...(step.text ? { text: step.text } : {}), ...(step.url ? { url: step.url } : {}), ...stepOpts });
+            } else if (action === "waitSettle" || action === "settle") {
+              out = await tabApi.waitForUiSettle({ quietMs: step.quietMs ?? settleMs, ...stepOpts });
+            } else if (action === "sleep") {
+              await self.#sleep(step.ms ?? step.value ?? 200);
+              out = { sleptMs: Number(step.ms ?? step.value ?? 200) };
+            } else if (action === "inspect") {
+              out = await tabApi.inspect(stepOpts);
+            } else if (action === "snapshot") {
+              out = await tabApi.snapshot(stepOpts);
+            } else if (action === "eval" || action === "evaluate") {
+              out = await tabApi.evaluate(step.code ?? step.fn ?? step.expr, stepOpts);
+            } else {
+              throw new Error(`Unsupported runSteps action: ${action}`);
+            }
+            results.push({ index: i, action, ok: true, result: out });
+            const nextAction = list[i + 1]?.action ?? list[i + 1]?.type ?? "";
+            const isWaitish = action === "waitSettle" || action === "settle" || action === "sleep" || action === "waitFor" || action === "inspect" || action === "snapshot";
+            const nextIsWait = nextAction === "waitSettle" || nextAction === "settle" || nextAction === "sleep" || nextAction === "waitFor";
+            if (settleMs > 0 && i + 1 < list.length && !isWaitish && !nextIsWait) {
+              await tabApi.waitForUiSettle({ quietMs: settleMs, timeoutMs: Math.max(250, settleMs * 4) }).catch(() => {});
+            }
+          } catch (err) {
+            // Avoid double-counting if inner fillForm already incremented stepFailures.
+            if (action !== "fill" && action !== "fillForm" && self.activeRun) {
+              self.activeRun.stepFailures += 1;
+            }
+            const errMsg = err instanceof Error ? err.message : String(err);
+            results.push({ index: i, action, ok: false, error: errMsg });
+            if (stopOnError) {
+              const state = inspectOnStop ? await tabApi.inspect().catch(() => null) : null;
+              return {
+                ok: false,
+                completed: i,
+                total: list.length,
+                failedIndex: i,
+                failedStep: step,
+                error: errMsg,
+                results,
+                ...(state ? { state } : {}),
+              };
+            }
+          }
+        }
+        return { ok: results.every((r) => r.ok), completed: list.length, total: list.length, results };
+      },
       fill: (target, value, opts = {}) => {
         const tabId = resolveTab(opts);
-        if (isLocatorLike(target)) {
+        const normalizedRef = normalizeElementRef(target);
+        if (normalizedRef === null && isLocatorLike(target)) {
           return self.#guard((b) => b.locatorFill(target, String(value), {
             tabId,
             frame: opts?.frame,
@@ -1135,7 +1746,8 @@ export class BrowserScriptSession {
             settle: opts?.settle ?? false,
           }), `fill(${target})`, guardOpts);
         }
-        return self.#guard((b) => b.setValue(target, String(value), {
+        const resolvedIndex = normalizedRef ?? target;
+        return self.#guard((b) => b.setValue(resolvedIndex, String(value), {
           tabId,
           settle: opts?.settle ?? false,
         }), `setValue(${target})`, guardOpts);
@@ -1147,21 +1759,28 @@ export class BrowserScriptSession {
         timeoutMs: opts?.timeout ?? opts?.timeoutMs ?? opts?.timeout_ms,
         settle: opts?.settle ?? false,
       }), `locatorFill(${selector})`, guardOpts),
-      setValue: (index, value, opts = {}) => self.#guard((b) => b.setValue(index, String(value), {
+      setValue: (index, value, opts = {}) => self.#guard((b) => b.setValue(normalizeElementRef(index) ?? index, String(value), {
         tabId: resolveTab(opts),
         settle: opts?.settle ?? false,
       }), `setValue(${index})`, guardOpts),
-      type: (text, opts = {}) => self.#guard((b) => b.typeText(String(text), {
-        tabId: resolveTab(opts),
-        elementIndex: opts?.elementIndex ?? opts?.element_index,
-        settle: opts?.settle ?? false,
-      }), "typeText", guardOpts),
+      type: (text, opts = {}) => {
+        const rawIdx = opts?.elementIndex ?? opts?.element_index;
+        return self.#guard((b) => b.typeText(String(text), {
+          tabId: resolveTab(opts),
+          elementIndex: normalizeElementRef(rawIdx) ?? rawIdx,
+          settle: opts?.settle ?? false,
+          keyEvents: opts?.keyEvents === true || opts?.key_events === true,
+        }), "typeText", guardOpts);
+      },
       typeText: (text, opts = {}) => tabApi.type(text, opts),
-      press: (key, opts = {}) => self.#guard((b) => b.pressKey(String(key), {
-        tabId: resolveTab(opts),
-        elementIndex: opts?.elementIndex ?? opts?.element_index,
-        settle: opts?.settle ?? false,
-      }), `pressKey(${key})`, guardOpts),
+      press: (key, opts = {}) => {
+        const rawIdx = opts?.elementIndex ?? opts?.element_index;
+        return self.#guard((b) => b.pressKey(String(key), {
+          tabId: resolveTab(opts),
+          elementIndex: normalizeElementRef(rawIdx) ?? rawIdx,
+          settle: opts?.settle ?? false,
+        }), `pressKey(${key})`, guardOpts);
+      },
       pressKey: (key, opts = {}) => tabApi.press(key, opts),
       hover: (target, opts = {}) => {
         const tabId = resolveTab(opts);
@@ -1169,7 +1788,8 @@ export class BrowserScriptSession {
             Number.isFinite(target.x) && Number.isFinite(target.y)) {
           return self.#guard((b) => b.hover({ tabId, x: target.x, y: target.y }), "hover(point)", guardOpts);
         }
-        if (isLocatorLike(target)) {
+        const normalizedRef = normalizeElementRef(target);
+        if (normalizedRef === null && isLocatorLike(target)) {
           return self.#guard((b) => b.hover({
             tabId,
             selector: target,
@@ -1178,7 +1798,7 @@ export class BrowserScriptSession {
             timeoutMs: opts?.timeout ?? opts?.timeoutMs ?? opts?.timeout_ms,
           }), `hover(${target})`, guardOpts);
         }
-        return self.#guard((b) => b.hover({ tabId, elementIndex: target }), `hover(${target})`, guardOpts);
+        return self.#guard((b) => b.hover({ tabId, elementIndex: normalizedRef ?? target }), `hover(${target})`, guardOpts);
       },
       drag: (opts) => self.#guard((b) => b.drag({ tabId: resolveTab(opts), ...opts }), "drag", guardOpts),
       scroll: (dirOrOpts, optsOrPages = {}) => {
@@ -1201,6 +1821,18 @@ export class BrowserScriptSession {
           y: opts?.y,
         }), `scroll(${dirOrOpts})`, guardOpts);
       },
+      scrollBy: (dxOrOpts = {}, dy = undefined, opts = {}) => {
+        const cfg = typeof dxOrOpts === "number"
+          ? { deltaX: dxOrOpts, deltaY: typeof dy === "number" ? dy : 0, ...(opts || {}) }
+          : (dxOrOpts || {});
+        return tabApi.mouse.wheel(cfg.deltaX ?? cfg.x ?? 0, cfg.deltaY ?? cfg.y ?? 0, cfg);
+      },
+      scrollTo: (topOrOpts = {}, left = undefined, opts = {}) => {
+        const cfg = typeof topOrOpts === "number"
+          ? { top: topOrOpts, ...(typeof left === "number" ? { left } : {}), ...(opts || {}) }
+          : (topOrOpts || {});
+        return tabApi.locator("css=:root").scrollTo({ ...cfg, force: true });
+      },
       selectOption: (targetOrOpts, valOrOpts) => {
         if (targetOrOpts && typeof targetOrOpts === "object" && !Array.isArray(targetOrOpts)) {
           return self.#guard((b) => b.selectOption({ tabId: resolveTab(targetOrOpts), ...targetOrOpts }), "selectOption", guardOpts);
@@ -1208,9 +1840,10 @@ export class BrowserScriptSession {
         const extra = (valOrOpts && typeof valOrOpts === "object" && !Array.isArray(valOrOpts))
           ? valOrOpts
           : { value: valOrOpts };
-        const targetFields = isLocatorLike(targetOrOpts)
+        const normalizedRef = normalizeElementRef(targetOrOpts);
+        const targetFields = normalizedRef === null && isLocatorLike(targetOrOpts)
           ? { selector: targetOrOpts }
-          : { elementIndex: targetOrOpts };
+          : { elementIndex: normalizedRef ?? targetOrOpts };
         return self.#guard((b) => b.selectOption({ tabId: resolveTab(extra), ...targetFields, ...extra }), "selectOption", guardOpts);
       },
       uploadFiles: (files, opts = {}) => self.#guard((b) => b.uploadFiles(files, {
@@ -1464,12 +2097,22 @@ export class BrowserScriptSession {
   #createApi() {
     const self = this;
     const api = this.#createTabHandle(null);
+    const trackTabOp = (fn) => (...args) => {
+      const run = self.activeRun;
+      const p = fn(...args);
+      return run ? self.#trackPending(run, p) : p;
+    };
     api.tabs = {
-      new: async (url) => {
-        const info = await self.#guard((b) => b.newTab(url), "tabs.new", { trackActiveTab: true });
+      new: trackTabOp(async (url) => {
+        const shouldActivate = self.currentTabId === null;
+        const info = await self.#guard(
+          (b) => b.newTab(url, { activate: shouldActivate }),
+          "tabs.new",
+          { trackActiveTab: shouldActivate },
+        );
         return self.#createTabHandle(info.tab_id);
-      },
-      get: async (id) => {
+      }),
+      get: trackTabOp(async (id) => {
         const raw = isPlainObject(id) ? (id.tab_id ?? id.id) : id;
         const wanted = String(raw);
         const list = await self.#guard((b) => b.listTabs(), "tabs.get", { trackActiveTab: false });
@@ -1481,21 +2124,21 @@ export class BrowserScriptSession {
           await self.#guard((b) => b.claimTab(wanted), "tabs.claim", { trackActiveTab: false });
         }
         return self.#createTabHandle(wanted);
-      },
-      read: async (tabOrId, opts = {}) => {
+      }),
+      read: trackTabOp(async (tabOrId, opts = {}) => {
         const raw = isPlainObject(tabOrId) ? (tabOrId.tab_id ?? tabOrId.id ?? tabOrId.providerTabId) : tabOrId;
         return await self.#guard((b) => b.readTabContext(raw, opts), "tabs.read", { trackActiveTab: false });
-      },
-      claim: async (tabOrId) => {
+      }),
+      claim: trackTabOp(async (tabOrId) => {
         const raw = isPlainObject(tabOrId) ? (tabOrId.tab_id ?? tabOrId.id) : tabOrId;
         const info = await self.#guard((b) => b.claimTab(raw), "tabs.claim", { trackActiveTab: true });
         return self.#createTabHandle(info.tab_id);
-      },
-      list: async () => {
+      }),
+      list: trackTabOp(async () => {
         const list = await self.#guard((b) => b.listTabs(), "tabs.list", { trackActiveTab: false });
         return list.map((t) => ({ id: t.tab_id, ...t }));
-      },
-      selected: async () => {
+      }),
+      selected: trackTabOp(async () => {
         const list = await self.#guard((b) => b.listTabs(), "tabs.selected", { trackActiveTab: false });
         const target = list.find((t) => t.active) || list.find((t) => t.owned !== false) || list[0];
         if (!target) return undefined;
@@ -1503,7 +2146,7 @@ export class BrowserScriptSession {
           await self.#guard((b) => b.claimTab(target.tab_id), "tabs.claim", { trackActiveTab: true });
         }
         return self.#createTabHandle(target.tab_id);
-      },
+      }),
       content: (urls, opts = {}) => self.#guard((b) => b.extractUrlsContent(urls, {
         format: opts?.format ?? "markdown",
         maxChars: opts?.maxChars ?? opts?.max_chars ?? 16_000,
@@ -1511,6 +2154,41 @@ export class BrowserScriptSession {
         waitUntil: opts?.waitUntil ?? opts?.wait_until ?? "domcontentloaded",
         timeoutMs: self.#clampTimeout(opts?.timeoutMs ?? opts?.timeout_ms ?? 15_000),
       }), "tabs.content", { trackActiveTab: false }),
+      parallel: trackTabOp(async (urls, workerFn, opts = {}) => {
+        if (!Array.isArray(urls) || urls.length === 0) {
+          throw new Error("tabs.parallel requires a non-empty array of URLs");
+        }
+        if (typeof workerFn !== "function") {
+          throw new Error("tabs.parallel requires an async worker function (tab, url, index) => ...");
+        }
+        const concurrency = Math.min(urls.length, Math.max(1, Math.min(8, Number(opts?.concurrency) || 5)));
+        const closeAfter = opts?.closeAfter !== false;
+        const waitUntil = opts?.waitUntil ?? opts?.wait_until;
+        const timeoutMs = opts?.timeoutMs !== undefined ? self.#clampTimeout(opts.timeoutMs) : undefined;
+        const results = new Array(urls.length);
+        let cursor = 0;
+        const runWorker = async () => {
+          while (cursor < urls.length) {
+            const idx = cursor++;
+            const rawUrl = String(urls[idx]);
+            const info = await self.#guard(
+              (b) => b.newTab(rawUrl, { activate: false, ...(waitUntil ? { waitUntil } : {}), ...(timeoutMs !== undefined ? { timeoutMs } : {}) }),
+              "tabs.parallel.new",
+              { trackActiveTab: false },
+            );
+            const handle = self.#createTabHandle(info.tab_id);
+            try {
+              results[idx] = await workerFn(handle, rawUrl, idx);
+            } finally {
+              if (closeAfter) {
+                await handle.close().catch(() => {});
+              }
+            }
+          }
+        };
+        await Promise.all(Array.from({ length: concurrency }, () => runWorker()));
+        return results;
+      }),
     };
     api.user = {
       openTabs: async () => {
@@ -1584,6 +2262,9 @@ export class BrowserScriptSession {
       pendingPromises: new Set(),
       endTurnRequested: false,
       ungroupOnEndTurn: false,
+      inspectedState: false,
+      actionCount: 0,
+      stepFailures: 0,
       logs: [],
       logChars: 0,
       images: [],
@@ -1656,9 +2337,9 @@ export class BrowserScriptSession {
       if (finalActive != null) drainIds.add(String(finalActive));
       for (const tid of drainIds) {
         const num = Number(tid);
-        if (Number.isSafeInteger(num)) {
-          notifications.push(...browser.drainNotifications(num));
-        }
+        if (!Number.isSafeInteger(num)) continue;
+        if (typeof browser.hasNotifications === "function" && !browser.hasNotifications(num)) continue;
+        notifications.push(...browser.drainNotifications(num));
       }
       return {
         value: boundResult(rawValue, maxResultChars),
@@ -1667,6 +2348,7 @@ export class BrowserScriptSession {
         savedFiles: [...run.savedFiles.values()],
         notifications,
         activeTabId: finalActive,
+        touchedTabs: [...run.touchedTabs],
         keptTabs: [...run.keptTabs.entries()].map(([tab_id, cfg]) => ({
           tab_id,
           mode: cfg.mode,
@@ -1674,6 +2356,9 @@ export class BrowserScriptSession {
         })),
         endTurnRequested: run.endTurnRequested,
         ungroupOnEndTurn: run.ungroupOnEndTurn,
+        inspectedState: Boolean(run.inspectedState),
+        actionCount: run.actionCount,
+        stepFailures: run.stepFailures,
       };
     } catch (err) {
       if (err && typeof err === "object") {
@@ -1692,6 +2377,8 @@ export class BrowserScriptSession {
           saved_files: [...run.savedFiles.values()],
           partial_logs: [...run.logs],
           activeTabId: this.#activeTabId(),
+          actionCount: run.actionCount,
+          stepFailures: run.stepFailures,
         };
       }
       throw err;
