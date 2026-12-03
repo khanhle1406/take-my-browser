@@ -8,5 +8,6 @@ mcp-server/.playwright-mcp/
 mcp-server/.live-*.mjs
 mcp-server/.yt*.mjs
 .vercel/
+launch-kit/
 website/dist/
 dist/
