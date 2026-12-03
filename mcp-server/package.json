@@ -1,6 +1,7 @@
 {
   "name": "take-my-browser",
-  "version": "5.0.0",
+  "mcpName": "io.github.khanhle1406/take-my-browser",
+  "version": "5.0.1",
   "description": "Give any AI agent your real browser — fast, local, token-efficient MCP server for Chrome, Firefox, and Safari.",
   "type": "module",
   "main": "src/server.js",
