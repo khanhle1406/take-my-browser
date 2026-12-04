@@ -606,7 +606,7 @@ function makeRichDom({ hitFn } = {}) {
 }
 
 test("Wave 13 P2 & P3: sr-only radio label/force click, contenteditable placeholder, fixed modal overlay, visible-only resolveNode, Tagline primary-label tie-break, and read-only checkValidity", () => {
-  assert.equal(LOCATOR_RUNTIME_VERSION, 13);
+  assert.equal(LOCATOR_RUNTIME_VERSION, 14);
 
   // Fix #12: read-only checkValidity allowed, reportValidity blocked
   assert.doesNotThrow(() => assertReadOnly("document.querySelector('form').checkValidity()"));
@@ -751,4 +751,106 @@ test("Wave 13 P2 & P3: sr-only radio label/force click, contenteditable placehol
   assert.equal(fillRes.error, undefined, JSON.stringify(fillRes));
   assert.equal(taglineInput.value, "Give any AI agent your real Chrome");
   assert.equal(nameInput.value, "");
+
+  // Fix #13: data-placeholder & aria-placeholder on contenteditable (LinkedIn / Quill / Notion)
+  const liEd = new HTMLElement("div");
+  liEd.id = "li-editor";
+  liEd.setAttribute("role", "textbox");
+  liEd.setAttribute("contenteditable", "true");
+  liEd.setAttribute("data-placeholder", "Share your thoughts ...");
+  liEd.isContentEditable = true;
+  liEd._box = { x: 20, y: 620, width: 400, height: 80 };
+  body.appendChild(liEd);
+
+  currentHit = liEd;
+  const liByRole = runInNewContext(
+    locatorExpression("role=textbox[name=/Share your thoughts/i]", { mutation: "point" }),
+    ctx,
+  );
+  assert.equal(liByRole.error, undefined, JSON.stringify(liByRole));
+  assert.equal(liByRole.x, 220);
+
+  const liByPh = runInNewContext(
+    locatorExpression('placeholder="Share your thoughts ..."', { mutation: "point" }),
+    ctx,
+  );
+  assert.equal(liByPh.error, undefined, JSON.stringify(liByPh));
+  assert.equal(liByPh.x, 220);
+});
+
+test("Wave 13.1: content-script.js avoids CSP-violating data: favicon mutation and background.js skips executeScript on loading/restricted tabs", async () => {
+  const csSource = await readFile(new URL("../extension/content-script.js", import.meta.url), "utf8");
+  assert.match(csSource, /function Et\(e,t\)\{return e==null\|\|t==null\?Rt\(\):Promise\.resolve\(\)\}/);
+
+  const onMessage = makeEvent();
+  const onDisconnect = makeEvent();
+  const pending = new Map();
+  let injectedCount = 0;
+  const tabsById = new Map([
+    [51, { id: 51, windowId: 1, url: "https://news.ycombinator.com/submit", status: "loading", active: false }],
+    [52, { id: 52, windowId: 1, url: "chrome-error://chromewebdata/", status: "complete", active: false }],
+  ]);
+
+  const port = {
+    onMessage,
+    onDisconnect,
+    postMessage(msg) {
+      const waiter = pending.get(msg?.id);
+      if (waiter) {
+        pending.delete(msg.id);
+        waiter(msg);
+      }
+    },
+    disconnect() {},
+  };
+  const chrome = {
+    runtime: { id: "ext-csp", connectNative: () => port, onMessage: makeEvent(), lastError: null },
+    storage: { local: { async get() { return {}; }, async set() {} } },
+    action: { onClicked: makeEvent(), setBadgeText: async () => {}, setBadgeBackgroundColor: async () => {}, setTitle: async () => {} },
+    windows: { getLastFocused: async () => ({ id: 1 }), onFocusChanged: makeEvent(), onRemoved: makeEvent() },
+    tabs: {
+      onRemoved: makeEvent(),
+      onCreated: makeEvent(),
+      onUpdated: makeEvent(),
+      onActivated: makeEvent(),
+      get: async (id) => tabsById.get(id),
+      sendMessage: async () => { throw new Error("no receiver"); },
+    },
+    scripting: {
+      executeScript: async () => {
+        injectedCount += 1;
+        return [{ result: true }];
+      },
+    },
+    debugger: { onEvent: makeEvent(), onDetach: makeEvent(), attach: async () => {}, detach: async () => {}, sendCommand: async () => ({}) },
+  };
+  let reqId = 1;
+  const req = async (msg) => {
+    const id = reqId++;
+    const p = new Promise((resolve) => pending.set(id, resolve));
+    await onMessage.emit({ id, ...msg });
+    return await p;
+  };
+  let stopped = false;
+  const fastTimeout = (fn) => {
+    if (stopped) return 0;
+    const t = globalThis.setTimeout(() => { if (!stopped) fn(); }, 1);
+    t.unref?.();
+    return t;
+  };
+
+  const bgSource = await readFile(new URL("../extension/background.js", import.meta.url), "utf8");
+  runInNewContext(bgSource, { chrome, console, Promise, URL, setTimeout: fastTimeout, clearTimeout });
+  await new Promise((r) => setTimeout(r, 10));
+  try {
+    await req({ method: "claimTab", tabId: 51 });
+    await req({ method: "attach", tabId: 51 });
+    await req({ method: "claimTab", tabId: 52 }).catch(() => {});
+    await new Promise((r) => setTimeout(r, 15));
+    // Loading tab 51 must NOT trigger chrome.scripting.executeScript while status === "loading"
+    assert.equal(injectedCount, 0);
+  } finally {
+    stopped = true;
+    await onDisconnect.emit();
+  }
 });

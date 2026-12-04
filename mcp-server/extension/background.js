@@ -169,6 +169,17 @@ function formatAttachBlockingHint(rawMsg) {
   return null;
 }
 
+/** @param {string|undefined} url @returns {boolean} */
+function isScriptableTabUrl(url) {
+  if (typeof url !== "string" || !url) return false;
+  if (url === "about:blank") return true;
+  if (!/^https?:\/\//i.test(url)) return false;
+  if (/^https?:\/\/(chrome\.google\.com\/webstore|chromewebstore\.google\.com|addons\.mozilla\.org)\b/i.test(url)) {
+    return false;
+  }
+  return true;
+}
+
 /** @returns {boolean} */
 function canMessageTabs() {
   return typeof chrome.tabs?.sendMessage === "function";
@@ -410,6 +421,12 @@ function connect() {
   async function prepareContentScript(tabId) {
     if (!canMessageTabs()) return false;
     if (contentScriptReadyTabs.has(tabId)) return true;
+    if (typeof chrome.tabs?.get === "function") {
+      const tab = await chrome.tabs.get(tabId).catch(() => null);
+      if (!tab || tab.discarded === true || tab.status === "loading") return false;
+      const tabUrl = tab.url || tab.pendingUrl || "";
+      if (tabUrl && !isScriptableTabUrl(tabUrl)) return false;
+    }
     if (await pingContentScript(tabId)) {
       contentScriptReadyTabs.add(tabId);
       return true;
@@ -419,11 +436,11 @@ function connect() {
       pending = (async () => {
         if (typeof chrome.scripting?.executeScript !== "function") return false;
         const injected = await withTimeout(
-          chrome.scripting.executeScript({
+          Promise.resolve().then(() => chrome.scripting.executeScript({
             target: {tabId},
             files: ["content-script.js"],
             injectImmediately: true,
-          }),
+          })).catch(() => null),
           800,
         );
         if (injected === null) return false;
@@ -498,11 +515,10 @@ function connect() {
     try {
       if (badge) {
         if (!(await prepareContentScript(tabId))) return;
-        const faviconDataUrl = await getFaviconDataUrl(tabId);
         const delivered = await withTimeout(chrome.tabs.sendMessage(tabId, {
           type: "TAB_FAVICON_BADGE",
           badge,
-          faviconDataUrl,
+          faviconDataUrl: FALLBACK_FAVICON_DATA_URL,
         }), 500);
         if (!delivered) contentScriptReadyTabs.delete(tabId);
       } else {

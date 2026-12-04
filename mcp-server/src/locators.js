@@ -192,7 +192,15 @@ const SHARED_DOM_HELPERS = `
     }
     const text = stripZw(el.innerText || el.textContent || "").replace(/\\s+/g, " ").trim();
     if (text) return text;
-    return stripZw(el.getAttribute("placeholder") || el.getAttribute("title") || el.getAttribute("alt") || el.value || "").trim();
+    return stripZw(
+      el.getAttribute("placeholder") ||
+      el.getAttribute("aria-placeholder") ||
+      el.getAttribute("data-placeholder") ||
+      el.getAttribute("title") ||
+      el.getAttribute("alt") ||
+      el.value ||
+      ""
+    ).trim();
   };
 
   const elementFromPointDeep = (doc, x, y) => {
@@ -726,10 +734,8 @@ const SHARED_LOCATOR_RESOLVER = `
     if (step.startsWith("placeholder=")) {
       const rawSpec = step.slice(12);
       const matcher = parseValueMatcher(rawSpec, true);
-      if (!matcher.regex && matcher.exact) {
-        return querySelectorAllDeep(scope, '[placeholder="' + CSS.escape(matcher.target) + '"]');
-      }
-      return querySelectorAllDeep(scope, "[placeholder]").filter((el) => matcher.test(el.getAttribute("placeholder") || ""));
+      const getPh = (el) => el.getAttribute("placeholder") || el.getAttribute("aria-placeholder") || el.getAttribute("data-placeholder") || "";
+      return querySelectorAllDeep(scope, "[placeholder],[aria-placeholder],[data-placeholder]").filter((el) => matcher.test(getPh(el)));
     }
     if (step.startsWith("alt=")) {
       const matcher = parseValueMatcher(step.slice(4), false);
@@ -886,7 +892,7 @@ const SHARED_LOCATOR_RESOLVER = `
   };
 `;
 
-export const LOCATOR_RUNTIME_VERSION = 13;
+export const LOCATOR_RUNTIME_VERSION = 14;
 
 const SHARED_RUNNER_CORE = `
   const isDisabledEl = (el) => !!(el.matches?.(":disabled") || el.getAttribute?.("aria-disabled") === "true");
