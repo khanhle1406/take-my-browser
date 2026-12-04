@@ -392,6 +392,7 @@ export function registerTools(server, deps = {}) {
           ...(run.stepFailures > 0 ? { step_failures: run.stepFailures } : {}),
           ...(run.value !== undefined ? { result: run.value } : {}),
           ...(run.savedFiles?.length > 0 ? { saved_files: run.savedFiles } : {}),
+          ...(run.warnings?.length > 0 ? { warnings: run.warnings } : {}),
           ...(run.logs.length > 0 ? { logs: run.logs } : {}),
           ...(endTurnResult ? { end_turn: endTurnResult } : {}),
         };
@@ -409,7 +410,7 @@ export function registerTools(server, deps = {}) {
       } catch (error) {
         const msg = error instanceof Error ? error.message : String(error);
         const meta = /** @type {any} */ (error)?.browserRunMeta;
-        const fallbackTab = run?.activeTabId ?? meta?.activeTabId ?? tab_id ?? browser?.activeTabId;
+        const fallbackTab = meta?.failedTabId ?? run?.activeTabId ?? meta?.activeTabId ?? tab_id ?? browser?.activeTabId;
         const errState = (browser && fallbackTab != null && shouldAttachErrorState(error, msg))
           ? await browser.getState(fallbackTab, {
             screenshot: false,

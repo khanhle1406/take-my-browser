@@ -217,7 +217,7 @@ export function createNativeTabDriver(input, output, options = {}) {
     async watchDownloads(id) { await request("watchDownloads", id); },
     /** @param {number} id @returns {Promise<void>} */
     async unwatchDownloads(id) { await request("unwatchDownloads", id); },
-    /** @param {number[]} tabIds @param {{title?:string,color?:string,groupId?:number|null,sessionId?:string,collapsed?:boolean}} [groupOptions] @returns {Promise<{groupId:number|null,supported?:boolean}>} */
+    /** @param {number[]} tabIds @param {{title?:string,color?:string,groupId?:number|null,sessionId?:string,collapsed?:boolean,pruneUnowned?:boolean}} [groupOptions] @returns {Promise<{groupId:number|null,supported?:boolean,prunedTabIds?:number[]}>} */
     async groupTabs(tabIds, groupOptions = {}) {
       return await request("groupTabs", undefined, {
         tabIds,
@@ -226,6 +226,7 @@ export function createNativeTabDriver(input, output, options = {}) {
         groupId: groupOptions.groupId ?? null,
         ...(typeof groupOptions.sessionId === "string" ? {sessionId: groupOptions.sessionId} : {}),
         ...(typeof groupOptions.collapsed === "boolean" ? {collapsed: groupOptions.collapsed} : {}),
+        ...(groupOptions.pruneUnowned === true ? {pruneUnowned: true} : {}),
       });
     },
     /** @param {number[]} tabIds @returns {Promise<{ok?:boolean,ungrouped?:number,supported?:boolean}>} */

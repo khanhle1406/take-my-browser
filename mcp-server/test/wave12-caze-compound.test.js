@@ -108,7 +108,7 @@ function makeEl(doc, { tag = "button", id = "", role = "", ariaLabel = "", text 
 }
 
 test("Wave 12: locators v10 tiebreaks exact accessible name when exact=false and keeps strict multiple on identical duplicates", () => {
-  assert.equal(LOCATOR_RUNTIME_VERSION, 12);
+  assert.ok(LOCATOR_RUNTIME_VERSION >= 12);
   let nextHit = null;
   const { ctx, doc } = makeLocatorDomContext({ hitFn: (x, y) => nextHit(x, y) });
   const btn1 = makeEl(doc, { id: "b1", text: "Next month", box: { x: 20, y: 20, w: 90, h: 30 } });

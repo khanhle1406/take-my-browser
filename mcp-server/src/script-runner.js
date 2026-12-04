@@ -565,9 +565,15 @@ export class BrowserScriptSession {
     return true;
   }
 
-  #guard(fn, label = null, { trackActiveTab = true, countAction } = {}) {
+  #guard(fn, label = null, { trackActiveTab = true, countAction, tabId = null } = {}) {
     const run = this.#requireRun();
     if (label) run.lastAction = label;
+    if (tabId !== null && tabId !== undefined && tabId !== "") {
+      run.lastActionTabId = String(tabId);
+    } else if (trackActiveTab) {
+      const active = this.#activeTabId();
+      if (active != null) run.lastActionTabId = String(active);
+    }
     const shouldCount = countAction !== undefined ? Boolean(countAction) : this.#isCountedAction(label);
     const promise = (async () => {
       const res = await fn(run.browser);
@@ -578,6 +584,7 @@ export class BrowserScriptSession {
       if (res && typeof res === "object" && res.tab_id != null) {
         const tid = String(res.tab_id);
         run.touchedTabs.add(tid);
+        run.lastActionTabId = tid;
         if (trackActiveTab) this.currentTabId = tid;
       } else if (trackActiveTab && run.browser.activeTabId != null && this.currentTabId === null) {
         this.currentTabId = String(run.browser.activeTabId);
@@ -734,7 +741,8 @@ export class BrowserScriptSession {
     const prev = run.keptTabs.get(resolved);
     const effectiveFocus = focus || (opts?.focus === undefined && prev?.focus === true);
     run.keptTabs.set(resolved, { mode: normalized, ...(effectiveFocus ? { focus: true } : {}) });
-    return { tab_id: resolved, mode: normalized, ...(effectiveFocus ? { focus: true } : {}) };
+    const out = { tab_id: resolved, mode: normalized, ...(effectiveFocus ? { focus: true } : {}) };
+    return Object.assign(Promise.resolve(out), out);
   }
 
   #requestEndTurn(optsOrMode, fixedTabId = null) {
@@ -802,7 +810,10 @@ export class BrowserScriptSession {
   #createLocator(chain, frame = null, boundTabId = null) {
     const selector = chain.filter(Boolean).join(" >> ");
     const tabFor = (opts) => this.#resolveTabArg(opts, boundTabId);
-    const guardOpts = { trackActiveTab: boundTabId === null };
+    const guardOpts = {
+      trackActiveTab: boundTabId === null,
+      ...(boundTabId !== null && boundTabId !== undefined && boundTabId !== "" ? { tabId: String(boundTabId) } : {}),
+    };
     const timeoutOpt = (opts) => (
       opts?.timeout !== undefined || opts?.timeoutMs !== undefined || opts?.timeout_ms !== undefined
         ? this.#clampTimeout(opts?.timeout ?? opts?.timeoutMs ?? opts?.timeout_ms)
@@ -1200,7 +1211,10 @@ export class BrowserScriptSession {
     const isBound = fixedTabId !== null && fixedTabId !== undefined && fixedTabId !== "";
     const boundId = isBound ? String(fixedTabId) : null;
     const resolveTab = (opts) => self.#resolveTabArg(opts, boundId);
-    const guardOpts = { trackActiveTab: !isBound };
+    const guardOpts = {
+      trackActiveTab: !isBound,
+      ...(boundId !== null ? { tabId: boundId } : {}),
+    };
 
     const tabApi = {
       get id() {
@@ -1221,7 +1235,11 @@ export class BrowserScriptSession {
       },
       url: (opts) => self.#guard((b) => b.url(resolveTab(opts)), "url", guardOpts),
       title: (opts) => self.#guard((b) => b.title(resolveTab(opts)), "title", guardOpts),
-      listTabs: () => self.#guard((b) => b.listTabs(), "listTabs", { trackActiveTab: false }),
+      listTabs: (opts = {}) => self.#guard(
+        (b) => b.listTabs({ includeUserTabs: opts?.includeUserTabs === true }),
+        "listTabs",
+        { trackActiveTab: false },
+      ),
       newTab: (url) => self.#guard((b) => b.newTab(url), "newTab", { trackActiveTab: true }),
       selectTab: (id) => self.#guard((b) => b.selectTab(id), "selectTab", { trackActiveTab: true }),
       closeTab: async (id) => {
@@ -2134,9 +2152,22 @@ export class BrowserScriptSession {
         const info = await self.#guard((b) => b.claimTab(raw), "tabs.claim", { trackActiveTab: true });
         return self.#createTabHandle(info.tab_id);
       }),
-      list: trackTabOp(async () => {
-        const list = await self.#guard((b) => b.listTabs(), "tabs.list", { trackActiveTab: false });
+      list: trackTabOp(async (opts = {}) => {
+        const list = await self.#guard(
+          (b) => b.listTabs({ includeUserTabs: opts?.includeUserTabs === true }),
+          "tabs.list",
+          { trackActiveTab: false },
+        );
         return list.map((t) => ({ id: t.tab_id, ...t }));
+      }),
+      close: trackTabOp(async (tabOrId) => {
+        const raw = isPlainObject(tabOrId) ? (tabOrId.tab_id ?? tabOrId.id) : tabOrId;
+        const target = raw ?? self.#activeTabId();
+        const res = await self.#guard((b) => b.closeTab(target), "tabs.close", { trackActiveTab: false, tabId: target });
+        const closedId = String(res?.tab_id ?? target ?? "");
+        if (closedId && self.activeRun) self.activeRun.keptTabs.delete(closedId);
+        if (closedId && self.currentTabId === closedId) self.currentTabId = null;
+        return res;
       }),
       selected: trackTabOp(async () => {
         const list = await self.#guard((b) => b.listTabs(), "tabs.selected", { trackActiveTab: false });
@@ -2341,9 +2372,31 @@ export class BrowserScriptSession {
         if (typeof browser.hasNotifications === "function" && !browser.hasNotifications(num)) continue;
         notifications.push(...browser.drainNotifications(num));
       }
+      const warnings = [];
+      const seenReturnNodes = new Set();
+      const scanUnawaited = (val, keyPath, depth) => {
+        if (!val || typeof val !== "object" || depth > 4 || seenReturnNodes.has(val) || warnings.length >= 6) return;
+        if (typeof val.then === "function" && Object.keys(val).length === 0) {
+          Promise.resolve(val).catch(() => {});
+          warnings.push(`Return value contained an unawaited Promise at ${keyPath || "result"} (serialized as {}). Use 'await' (e.g. await tab.url()).`);
+          return;
+        }
+        seenReturnNodes.add(val);
+        if (Array.isArray(val)) {
+          for (let i = 0; i < Math.min(val.length, 32); i++) {
+            scanUnawaited(val[i], `${keyPath}[${i}]`, depth + 1);
+          }
+          return;
+        }
+        for (const [k, v] of Object.entries(val)) {
+          scanUnawaited(v, keyPath ? `${keyPath}.${k}` : k, depth + 1);
+        }
+      };
+      scanUnawaited(rawValue, "", 0);
       return {
         value: boundResult(rawValue, maxResultChars),
         logs: run.logs,
+        warnings,
         images: run.images,
         savedFiles: [...run.savedFiles.values()],
         notifications,
@@ -2374,6 +2427,7 @@ export class BrowserScriptSession {
         err.browserRunMeta = {
           location,
           last_action: run.lastAction ?? null,
+          failedTabId: run.lastActionTabId ?? this.#activeTabId(),
           saved_files: [...run.savedFiles.values()],
           partial_logs: [...run.logs],
           activeTabId: this.#activeTabId(),

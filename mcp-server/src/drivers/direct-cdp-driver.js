@@ -315,7 +315,7 @@ export class DirectCdpDriver {
         const targetId = created?.targetId;
         const tid = this.#ensureNumericTabId(targetId);
         await this.#ensureAttached(tid);
-        return { id: tid, url: initialUrl, title: "", active: false, owned: true, origin: "agent" };
+        return { id: tid, url: initialUrl, title: "", active: false, owned: true, origin: "agent", attached: true };
       }
       case "attach": {
         await this.#ensureAttached(Number(params.tabId));

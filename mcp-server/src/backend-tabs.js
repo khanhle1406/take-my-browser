@@ -10,6 +10,12 @@ import {validateNetworkPolicy, validatePageCommand} from "./backend-page-command
 
 const TAB_GROUP_COLORS = new Set(["grey", "blue", "red", "yellow", "green", "pink", "purple", "cyan", "orange"]);
 
+/** @param {unknown} error @returns {boolean} */
+function isBenignCleanupError(error) {
+  const msg = error instanceof Error ? error.message : String(error ?? "");
+  return /No tab with id|Tab not found|No window with id|Debugger is not attached|already closed|tab was closed|Cannot access contents|unavailable to this session/i.test(msg);
+}
+
 /** @param {unknown} value @param {string} field @returns {string} */
 function identity(value, field) {
   if (typeof value !== "string" || !/^[\w-]{1,128}$/u.test(value)) {
@@ -59,10 +65,17 @@ export function createTabHandlers(driver, options) {
       session.notify("onTabCreated", params);
       return;
     }
+    if (method === "onTabRemoved") {
+      if (session) {
+        release(session, id);
+        session.notify("onTabRemoved", params ?? { tabId: id });
+      }
+      return;
+    }
     if (!session?.attached.has(id)) return;
     if (method === "onCDPDetach") {
       session.attached.delete(id);
-      if (params?.reason === "canceled_by_user" && session.userTabs.has(id)) {
+      if (params?.reason === "target_closed" || (params?.reason === "canceled_by_user" && session.userTabs.has(id))) {
         release(session, id);
       }
     }
@@ -88,7 +101,12 @@ export function createTabHandlers(driver, options) {
         return { groupId: session.group.groupId, supported: true };
       }
       try {
-        const res = await driver.groupTabs(ownedIds, { ...session.group, sessionId: session.id });
+        const res = await driver.groupTabs(ownedIds, { ...session.group, sessionId: session.id, pruneUnowned: true });
+        if (Array.isArray(res?.prunedTabIds)) {
+          for (const staleId of res.prunedTabIds) {
+            if (Number.isSafeInteger(staleId)) release(session, staleId);
+          }
+        }
         if (Number.isSafeInteger(res?.groupId)) {
           session.group.groupId = res.groupId;
         }
@@ -97,6 +115,27 @@ export function createTabHandlers(driver, options) {
         const message = error instanceof Error ? error.message : String(error);
         if (/Unknown Chrome bridge request/i.test(message)) {
           return { groupId: null, supported: false };
+        }
+        if (/can only group owned session tabs/i.test(message)) {
+          // Prune any tabs that were closed/released on the extension side so nameSession never crashes on stale IDs.
+          if (typeof driver.listTabs === "function") {
+            const live = await driver.listTabs().catch(() => null);
+            if (Array.isArray(live)) {
+              const liveOwned = new Set(live.filter((t) => t?.owned && Number.isSafeInteger(t.id)).map((t) => t.id));
+              for (const id of ownedIds) {
+                if (!liveOwned.has(id)) release(session, id);
+              }
+              const remaining = ownedIds.filter((id) => session.tabs.has(id));
+              if (remaining.length === 0) {
+                return { groupId: session.group.groupId, supported: true };
+              }
+              const retryRes = await driver.groupTabs(remaining, { ...session.group, sessionId: session.id, pruneUnowned: true });
+              if (Number.isSafeInteger(retryRes?.groupId)) {
+                session.group.groupId = retryRes.groupId;
+              }
+              return { groupId: session.group.groupId, supported: retryRes?.supported !== false };
+            }
+          }
         }
         throw error;
       }
@@ -119,8 +158,13 @@ export function createTabHandlers(driver, options) {
       : [];
     const detachResults = await Promise.allSettled(entries.map(async ([id]) => {
       if (session.attached.has(id)) {
-        await driver.detach?.(id);
-        session.attached.delete(id);
+        try {
+          await driver.detach?.(id);
+        } catch (err) {
+          if (!isBenignCleanupError(err)) throw err;
+        } finally {
+          session.attached.delete(id);
+        }
       }
     }));
     if (releasableIds.length > 0) {
@@ -130,9 +174,14 @@ export function createTabHandlers(driver, options) {
     const results = await Promise.allSettled(entries.map(async ([id, status]) => {
       const isUserTab = session.userTabs.has(id);
       if (status === "handoff" && !disconnected) return;
-      if (status === null && !isUserTab) await driver.closeTab(id);
-      else await driver.releaseTab?.(id);
-      release(session, id);
+      try {
+        if (status === null && !isUserTab) await driver.closeTab(id);
+        else await driver.releaseTab?.(id);
+      } catch (err) {
+        if (!isBenignCleanupError(err)) throw err;
+      } finally {
+        release(session, id);
+      }
     }));
     if (session.tabs.size === 0 && session.group && !keptInGroup) {
       session.group.groupId = null;
@@ -218,7 +267,7 @@ export function createTabHandlers(driver, options) {
           "Tab.ax": false,
           ...(typeof driver.listTabs === "function" ? {"BrowserUser.openTabs": true, "BrowserUser.claimTab": true} : {}),
           ...(typeof driver.readTabContext === "function" ? {"BrowserUser.getTabContext": true} : {}),
-          ...(typeof driver.executeBatch === "function" ? {"Bridge.executeCdpBatch": true, "Bridge.attachFocusAndPage": true} : {}),
+          ...(typeof driver.executeBatch === "function" ? {"Bridge.executeCdpBatch": true, "Bridge.attachFocusAndPage": true, "Bridge.attachInspectionDomains": true} : {}),
         },
       };
     }],

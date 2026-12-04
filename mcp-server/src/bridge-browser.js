@@ -366,6 +366,7 @@ export class BridgeBrowser {
     this.supportsPassiveRead = Boolean(info?.apiSupportOverrides?.["BrowserUser.getTabContext"]);
     this.supportsCdpBatch = Boolean(info?.apiSupportOverrides?.["Bridge.executeCdpBatch"]);
     this.supportsAttachFocusAndPage = Boolean(info?.apiSupportOverrides?.["Bridge.attachFocusAndPage"]);
+    this.supportsAttachInspectionDomains = Boolean(info?.apiSupportOverrides?.["Bridge.attachInspectionDomains"]);
     this.allowStorageCdp = Boolean(info?.allowStorageCdp ?? process.env.BROWSER_USE_ALLOW_STORAGE_CDP === "1");
     this.supportsIsolatedWorld = Boolean(info?.apiSupportOverrides?.["Bridge.isolatedWorld"] ?? info?.isolatedWorld);
     /** @type {Set<number>} */
@@ -428,6 +429,19 @@ export class BridgeBrowser {
         }
       } else if (method === "onTabCreated") {
         browserRef?.handleTabCreated(params);
+      } else if (method === "onTabRemoved" && Number.isSafeInteger(params?.tabId)) {
+        const tabId = params.tabId;
+        browserRef?.tabs.delete(tabId);
+        browserRef?.ownedTabs.delete(tabId);
+        browserRef?.attached.delete(tabId);
+        browserRef?.axCache.delete(tabId);
+        browserRef?.lastAxSnapshots.delete(tabId);
+        browserRef?.tabStates.delete(tabId);
+        browserRef?.#clearTabCaches(tabId);
+        browserRef?.autoAttached.delete(tabId);
+        if (browserRef && browserRef.activeTabId === tabId) {
+          browserRef.activeTabId = browserRef.ownedTabs.values().next().value ?? null;
+        }
       }
     });
     const info = await request("getInfo", { session_id: sessionId, turn_id: turnId });
@@ -1209,7 +1223,7 @@ export class BridgeBrowser {
     this.tabs.set(tab.id, { ...tab, owned: true, origin: tab.origin || "user" });
     this.activeTabId = tab.id;
     try {
-      await this.attach(tab.id);
+      await this.attach(tab.id, { alreadyAttached: tab?.attached === true });
     } catch (error) {
       if (!prevOwned) {
         await this.#rpc("releaseUserTab", { tabId: tab.id }).catch(() => {});
@@ -1311,8 +1325,8 @@ export class BridgeBrowser {
     return this.activeTabId;
   }
 
-  /** @param {number} tabId @returns {Promise<void>} */
-  async attach(tabId) {
+  /** @param {number} tabId @param {{alreadyAttached?:boolean}} [options] @returns {Promise<void>} */
+  async attach(tabId, { alreadyAttached = false } = {}) {
     if (this.attached.has(tabId)) return;
     if (this.userCanceledTabs.has(tabId)) {
       throw new Error(`Browser debugging on tab ${tabId} was canceled by the user. Select or re-claim the tab to resume.`);
@@ -1323,21 +1337,23 @@ export class BridgeBrowser {
       return;
     }
     const task = (async () => {
-      try {
-        await this.#rpc("attach", { tabId });
-      } catch (error) {
-        const msg = error instanceof Error ? error.message : String(error);
-        if (/Another debugger is already attached/i.test(msg)) {
-          throw new Error(`Another debugger (such as Chrome DevTools) is already attached to tab ${tabId}. Close DevTools on that tab and retry.`);
+      if (!alreadyAttached) {
+        try {
+          await this.#rpc("attach", { tabId });
+        } catch (error) {
+          const msg = error instanceof Error ? error.message : String(error);
+          if (/Another debugger is already attached/i.test(msg)) {
+            throw new Error(`Another debugger (such as Chrome DevTools) is already attached to tab ${tabId}. Close DevTools on that tab and retry.`);
+          }
+          if (/Browser tab is unavailable to this session/i.test(msg)) {
+            this.ownedTabs.delete(tabId);
+            this.tabs.delete(tabId);
+            this.attached.delete(tabId);
+            this.#clearTabCaches(tabId);
+            if (this.activeTabId === tabId) this.activeTabId = this.ownedTabs.values().next().value ?? null;
+          }
+          throw error;
         }
-        if (/Browser tab is unavailable to this session/i.test(msg)) {
-          this.ownedTabs.delete(tabId);
-          this.tabs.delete(tabId);
-          this.attached.delete(tabId);
-          this.#clearTabCaches(tabId);
-          if (this.activeTabId === tabId) this.activeTabId = this.ownedTabs.values().next().value ?? null;
-        }
-        throw error;
       }
       this.attached.add(tabId);
       this.axCache.delete(tabId);
@@ -1353,6 +1369,10 @@ export class BridgeBrowser {
           this.enabledDomains.set(tabId, domains);
         }
         domains.add("Page");
+        if (this.supportsAttachInspectionDomains) {
+          domains.add("Lifecycle");
+          domains.add("Runtime");
+        }
       } else if (this.info?.type === "cdp-direct") {
         let domains = this.enabledDomains.get(tabId);
         if (!domains) {
@@ -1472,7 +1492,7 @@ export class BridgeBrowser {
       this.tabs.set(tab.id, tab);
       const shouldActivate = activate || this.activeTabId === null;
       if (shouldActivate) this.activeTabId = tab.id;
-      await this.attach(tab.id);
+      await this.attach(tab.id, { alreadyAttached: tab?.attached === true });
       await this.#enableInspectionDomains(tab.id).catch((err) => {
         if (!this.enabledDomains.get(tab.id)?.has("Page")) throw err;
       });
@@ -1511,7 +1531,9 @@ export class BridgeBrowser {
       this.tabs.set(tab.id, current);
       return { tab_id: String(tab.id), title: current.title || "Untitled", url: current.url || "", active: this.activeTabId === tab.id };
     }
-    const current = (await this.#rpc("getTabs"))?.find((entry) => entry?.id === tab.id) ?? tab;
+    const current = (this.supportsAttachInspectionDomains || this.info?.type === "cdp-direct")
+      ? tab
+      : ((await this.#rpc("getTabs"))?.find((entry) => entry?.id === tab.id) ?? tab);
     this.ownedTabs.add(tab.id);
     this.tabs.set(tab.id, current);
     return { tab_id: String(tab.id), title: current.title || "Untitled", url: current.url || "", active: this.activeTabId === tab.id };
@@ -1566,7 +1588,10 @@ export class BridgeBrowser {
 
     let committed = false;
     try {
-      await this.#rpc("navigateTab", { tabId: id, url: target });
+      const navRes = await this.#rpc("navigateTab", { tabId: id, url: target });
+      if (typeof navRes?.frameId === "string" && navRes.frameId) {
+        state.mainFrameId = navRes.frameId;
+      }
       await this.#waitForCommit(id, target, Math.min(5_000, timeoutMs), startRev);
       committed = true;
     } catch {
@@ -3126,7 +3151,7 @@ export class BridgeBrowser {
         const attemptStart = Date.now();
         const res = await this.#evaluateRaw(
           id,
-          waitForTextExpression(text, { timeoutMs: Math.min(1_000, rem) }),
+          waitForTextExpression(text, { timeoutMs: Math.min(4_000, rem) }),
           { awaitPromise: true },
         ).catch(() => null);
         if (res?.matched === true || (typeof res === "string" && res.includes(text))) {
@@ -3147,7 +3172,7 @@ export class BridgeBrowser {
           frame,
           mutation: "wait",
           state,
-          inPageWaitMs: Math.min(1_000, rem),
+          inPageWaitMs: Math.min(4_000, rem),
         }).then((r) => r.result).catch(() => null);
         if (check?.satisfied) {
           return { tab_id: String(id), ok: true, matched: "selector", selector, state };
@@ -3970,9 +3995,11 @@ export class BridgeBrowser {
       timeoutMs,
       crossOriginOptions: { crossOriginDirect: true },
     });
-    if (match.changed && !inCrossOriginFrame) {
+    if (match.changed && !inCrossOriginFrame && match.domClicked !== true) {
       await this.#clickPoint(id, match.x, match.y, { clickCount: 1, button: "left", modifiers: 0 });
       if (settle) await this.#waitForSettle(id);
+    } else if (match.changed && match.domClicked === true && settle) {
+      await this.#waitForSettle(id);
     }
     return {
       tab_id: String(id),
@@ -4097,9 +4124,9 @@ export class BridgeBrowser {
       });
     }
     const { inCrossOriginFrame, result: match } = locatorMatch;
-    if (!inCrossOriginFrame) {
+    if (!inCrossOriginFrame && match?.domClicked !== true) {
       await this.#clickPoint(id, match.x, match.y, { clickCount, button, modifiers: modMask, delay: holdDelay });
-    } else if (holdDelay > 0) {
+    } else if (inCrossOriginFrame && holdDelay > 0 && match?.domClicked !== true) {
       const offset = frame ? await this.#resolveFrameViewportOffset(id, frame) : null;
       if (offset && Number.isFinite(match?.x) && Number.isFinite(match?.y)) {
         await this.#clickPoint(id, offset.x + match.x, offset.y + match.y, { clickCount, button, modifiers: modMask, delay: holdDelay });
@@ -5148,7 +5175,7 @@ export class BridgeBrowser {
       const rem = deadline - Date.now();
       const attemptStart = Date.now();
       try {
-        return await this.#runLocator(tabId, selector, { ...options, inPageWaitMs: Math.min(800, Math.max(1, rem)) });
+        return await this.#runLocator(tabId, selector, { ...options, inPageWaitMs: Math.min(1_500, Math.max(1, rem)) });
       } catch (error) {
         const msg = error instanceof Error ? error.message : String(error);
         const contextLost = /Execution context was destroyed|Cannot find context/i.test(msg);
@@ -5358,12 +5385,13 @@ export class BridgeBrowser {
     let result;
     if (!this.statelessEvalTabs.has(cacheKey)) {
       const invokeExpr = locatorInvokeExpression(selector, options);
-      if (this.info?.type === "cdp-direct" && this.locatorRuntimeInstalled.get(cacheKey) !== rev) {
+      const useOneShotCombined = this.info?.type === "cdp-direct" || this.supportsAttachInspectionDomains;
+      if (useOneShotCombined && this.locatorRuntimeInstalled.get(cacheKey) !== rev) {
         const combinedExpr = awaitPromise
           ? `(async()=>{${locatorRuntimeInstallExpression()};return await(${invokeExpr});})()`
           : `(()=>{${locatorRuntimeInstallExpression()};return (${invokeExpr});})()`;
         result = await runExpr(combinedExpr).catch(() => null);
-        if (result && result.__buRtMissing !== true) {
+        if (result && typeof result === "object" && result.__buRtMissing !== true) {
           this.locatorRuntimeInstalled.set(cacheKey, rev);
         } else {
           this.statelessEvalTabs.add(cacheKey);
@@ -5386,6 +5414,9 @@ export class BridgeBrowser {
       }
     } else {
       result = await runExpr(locatorExpression(selector, options));
+    }
+    if (result?.visibilityState === "visible") {
+      this.#tabState(tabId).visibilityConfirmed = true;
     }
     if (result?.error) throw this.#locatorError(result);
     return result;
@@ -5634,12 +5665,12 @@ export class BridgeBrowser {
     while (Date.now() < deadline) {
       if (state.committed && matchesTargetOrRedirect(state.url)) return;
       const now = Date.now();
-      if (!state.hasEvents || (!state.committed && now - lastEvalAt >= 400)) {
+      if (!state.hasEvents || (!state.committed && now - lastEvalAt >= 150)) {
         lastEvalAt = now;
         const current = await this.#evaluateRaw(tabId, "location.href").catch(() => null);
         if (typeof current === "string" && current !== "about:blank" && sameUrl(current, target)) return;
       }
-      await this.#waitForTabWakeup(tabId, Math.min(state.hasEvents ? 200 : 80, Math.max(1, deadline - Date.now())));
+      await this.#waitForTabWakeup(tabId, Math.min(state.hasEvents ? 120 : 25, Math.max(1, deadline - Date.now())));
     }
     throw new Error(`Browser navigation did not commit to ${target} within ${timeoutMs}ms`);
   }
@@ -5674,7 +5705,7 @@ export class BridgeBrowser {
         else if (state.domContentLoaded) ready = "interactive";
       }
       const now = Date.now();
-      if (ready === null && (!state.hasEvents || now - lastEvalAt >= 500)) {
+      if (ready === null && (!state.hasEvents || now - lastEvalAt >= 150)) {
         try {
           lastEvalAt = now;
           ready = await this.#evaluateRaw(tabId, "document.readyState");
@@ -5695,7 +5726,7 @@ export class BridgeBrowser {
         }
         quietStart = null;
       }
-      await this.#waitForTabWakeup(tabId, Math.min(state.hasEvents ? 250 : 80, Math.max(1, deadline - Date.now())));
+      await this.#waitForTabWakeup(tabId, Math.min(state.hasEvents ? 120 : 25, Math.max(1, deadline - Date.now())));
     }
     throw new Error(`Browser navigation did not reach ${waitUntil} within ${timeoutMs}ms`);
   }

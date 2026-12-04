@@ -773,6 +773,23 @@ function connect() {
     }
   };
 
+  /** @param {number} id @returns {void} */
+  const onTabRemoved = (id) => {
+    const wasOwned = owned.has(id);
+    forget(id);
+    if (wasOwned && !disconnected) {
+      try {
+        port.postMessage({
+          event: "onTabRemoved",
+          tabId: id,
+          params: {tabId: id},
+        });
+      } catch {
+        // Ignore postMessage failures during shutdown.
+      }
+    }
+  };
+
   /** @param {chrome.tabGroups.TabGroup} group @returns {void} */
   function onTabGroupRemoved(group) {
     if (disconnected || !Number.isSafeInteger(group?.id)) return;
@@ -827,7 +844,7 @@ function connect() {
     });
   }
 
-  chrome.tabs.onRemoved.addListener(forget);
+  chrome.tabs.onRemoved.addListener(onTabRemoved);
   chrome.tabs.onCreated?.addListener(onTabCreated);
   chrome.tabs.onUpdated?.addListener(onTabUpdated);
   chrome.tabs.onActivated?.addListener(onTabActivated);
@@ -929,7 +946,43 @@ function connect() {
     }
   }
 
-  /** @param {{method:string,tabId?:number,details?:{method:string,params:object,childSession?:string,url?:string,tabIds?:number[],title?:string,color?:string,groupId?:number|null,sessionId?:string,collapsed?:boolean,focus?:boolean,ungroupFinished?:boolean,closeDuplicateDeliverables?:boolean,keepTabIds?:number[],status?:string,x?:number,y?:number,waitForArrival?:boolean,allowStorageCdp?:boolean}}} request @returns {Promise<unknown>} */
+  /** @param {unknown} err @returns {boolean} */
+  function isTransientTabEditError(err) {
+    const msg = err instanceof Error ? err.message : String(err || "");
+    return /Tabs cannot be edited right now/i.test(msg);
+  }
+
+  /** @param {unknown} err @returns {boolean} */
+  function isBenignMissingTabError(err) {
+    const msg = err instanceof Error ? err.message : String(err || "");
+    return /No tab with id|Tab not found|No window with id|Debugger is not attached|Cannot access contents|was closed/i.test(msg);
+  }
+
+  /**
+   * Retry Chrome tab-strip mutations transiently blocked while Chrome animates or the user drags a tab.
+   * @template T
+   * @param {() => Promise<T>} fn
+   * @param {{retries?:number, baseDelayMs?:number}} [opts]
+   * @returns {Promise<T>}
+   */
+  async function retryTabEdit(fn, {retries = 5, baseDelayMs = 120} = {}) {
+    let lastErr;
+    for (let attempt = 0; attempt <= retries; attempt++) {
+      try {
+        return await fn();
+      } catch (err) {
+        lastErr = err;
+        if (!isTransientTabEditError(err) || attempt === retries || disconnected) {
+          throw err;
+        }
+        const delayMs = Math.min(600, Math.round(baseDelayMs * Math.pow(1.6, attempt)));
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+      }
+    }
+    throw lastErr;
+  }
+
+  /** @param {{method:string,tabId?:number,details?:{method:string,params:object,childSession?:string,url?:string,tabIds?:number[],title?:string,color?:string,groupId?:number|null,sessionId?:string,collapsed?:boolean,pruneUnowned?:boolean,focus?:boolean,ungroupFinished?:boolean,closeDuplicateDeliverables?:boolean,keepTabIds?:number[],status?:string,x?:number,y?:number,waitForArrival?:boolean,allowStorageCdp?:boolean}}} request @returns {Promise<unknown>} */
   async function handle({method, tabId, details}) {
     if (disconnected) throw new Error("Chrome bridge is disconnected");
     if (method === "createBlankTab") {
@@ -944,7 +997,7 @@ function connect() {
       }
       let createdRaw = null;
       if (hasWindow || typeof chrome.windows?.create !== "function") {
-        createdRaw = await chrome.tabs.create(createOpts).catch(async (err) => {
+        createdRaw = await retryTabEdit(() => chrome.tabs.create(createOpts)).catch(async (err) => {
           if (/No current window/i.test(err?.message || "") && typeof chrome.windows?.create === "function") {
             const win = await chrome.windows.create({url: "about:blank", focused: false, type: "normal"});
             return win?.tabs?.[0] ?? null;
@@ -957,7 +1010,7 @@ function connect() {
       }
       const tab = serializeTab(createdRaw);
       if (disconnected) {
-        await chrome.tabs.remove(tab.id);
+        await retryTabEdit(() => chrome.tabs.remove(tab.id)).catch(() => {});
         throw new Error("Chrome bridge disconnected during tab creation");
       }
       owned.add(tab.id);
@@ -1064,12 +1117,30 @@ function connect() {
     }
     if (method === "groupTabs") {
       return await withTabGroupLock(async () => {
-        const tabIds = Array.isArray(details?.tabIds) ? details.tabIds : [];
-        if (tabIds.length === 0 || tabIds.some((id) => !Number.isSafeInteger(id) || !owned.has(id))) {
-          throw new Error("Chrome bridge can only group owned session tabs");
+        const rawTabIds = Array.isArray(details?.tabIds) ? details.tabIds : [];
+        const pruneUnowned = details?.pruneUnowned === true;
+        /** @type {number[]} */
+        const prunedTabIds = [];
+        /** @type {number[]} */
+        let tabIds;
+        if (pruneUnowned) {
+          tabIds = [];
+          for (const id of rawTabIds) {
+            if (!Number.isSafeInteger(id)) continue;
+            if (owned.has(id)) tabIds.push(id);
+            else prunedTabIds.push(id);
+          }
+          if (tabIds.length === 0) {
+            return {groupId: null, supported: typeof chrome.tabs?.group === "function", prunedTabIds};
+          }
+        } else {
+          if (rawTabIds.length === 0 || rawTabIds.some((id) => !Number.isSafeInteger(id) || !owned.has(id))) {
+            throw new Error("Chrome bridge can only group owned session tabs");
+          }
+          tabIds = rawTabIds;
         }
         if (typeof chrome.tabs?.group !== "function") {
-          return {groupId: null, supported: false};
+          return {groupId: null, supported: false, ...(prunedTabIds.length ? {prunedTabIds} : {})};
         }
         const title = typeof details?.title === "string" ? details.title.trim().slice(0, 80) : "";
         const color = TAB_GROUP_COLORS.has(details?.color) ? details.color : undefined;
@@ -1079,12 +1150,27 @@ function connect() {
         let targetWindowId = null;
         let windowTabIds = tabIds;
         if (typeof chrome.tabs?.get === "function") {
-          const tabObjects = await Promise.all(tabIds.map((id) => chrome.tabs.get(id).catch(() => null)));
-          const firstTab = tabObjects.find((t) => Number.isSafeInteger(t?.windowId)) ?? null;
+          const tabObjects = await Promise.all(tabIds.map((id) => chrome.tabs.get(id).catch((err) => ({__missing: isBenignMissingTabError(err)}))));
+          const objById = new Map();
+          const aliveIds = tabIds.filter((id, i) => {
+            const obj = tabObjects[i];
+            if (obj && obj.__missing) {
+              forget(id);
+              prunedTabIds.push(id);
+              return false;
+            }
+            objById.set(id, obj);
+            return true;
+          });
+          if (aliveIds.length === 0) {
+            return {groupId: null, supported: true, prunedTabIds};
+          }
+          windowTabIds = aliveIds;
+          const firstTab = aliveIds.map((id) => objById.get(id)).find((t) => Number.isSafeInteger(t?.windowId)) ?? null;
           if (firstTab && Number.isSafeInteger(firstTab.windowId)) {
             targetWindowId = firstTab.windowId;
-            const sameWindow = tabIds.filter((_, idx) => {
-              const wid = tabObjects[idx]?.windowId;
+            const sameWindow = aliveIds.filter((id) => {
+              const wid = objById.get(id)?.windowId;
               return wid === undefined || wid === targetWindowId;
             });
             if (sameWindow.length > 0) windowTabIds = sameWindow;
@@ -1116,12 +1202,12 @@ function connect() {
         let groupId;
         if (targetGroupId !== null) {
           try {
-            groupId = await chrome.tabs.group({groupId: targetGroupId, tabIds: windowTabIds});
+            groupId = await retryTabEdit(() => chrome.tabs.group({groupId: targetGroupId, tabIds: windowTabIds}));
           } catch {
-            groupId = await chrome.tabs.group({tabIds: windowTabIds});
+            groupId = await retryTabEdit(() => chrome.tabs.group({tabIds: windowTabIds}));
           }
         } else {
-          groupId = await chrome.tabs.group({tabIds: windowTabIds});
+          groupId = await retryTabEdit(() => chrome.tabs.group({tabIds: windowTabIds}));
         }
 
         if (Number.isSafeInteger(groupId)) {
@@ -1143,11 +1229,15 @@ function connect() {
               }
             }
             if (Object.keys(updateProps).length > 0) {
-              await chrome.tabGroups.update(groupId, updateProps).catch(() => {});
+              await retryTabEdit(() => chrome.tabGroups.update(groupId, updateProps)).catch(() => {});
             }
           }
         }
-        return {groupId: Number.isSafeInteger(groupId) ? groupId : null, supported: true};
+        return {
+          groupId: Number.isSafeInteger(groupId) ? groupId : null,
+          supported: true,
+          ...(prunedTabIds.length > 0 ? {prunedTabIds} : {}),
+        };
       });
     }
     if (method === "ungroupTabs") {
@@ -1159,7 +1249,7 @@ function connect() {
         if (typeof chrome.tabs?.ungroup !== "function") {
           return {ok: true, ungrouped: 0, supported: false};
         }
-        await chrome.tabs.ungroup(tabIds).catch(() => {});
+        await retryTabEdit(() => chrome.tabs.ungroup(tabIds)).catch(() => {});
         for (const id of tabIds) {
           const meta = deliveredAgentTabs.get(id);
           if (meta) meta.groupId = null;
@@ -1352,8 +1442,13 @@ function connect() {
     switch (method) {
       case "readTab": return serializeTab(await chrome.tabs.get(tabId));
       case "closeTab":
-        await chrome.tabs.remove(tabId);
-        forget(tabId);
+        try {
+          await retryTabEdit(() => chrome.tabs.remove(tabId));
+        } catch (err) {
+          if (!isBenignMissingTabError(err)) throw err;
+        } finally {
+          forget(tabId);
+        }
         return null;
       case "releaseTab": {
         tabReattachStates.delete(tabId);
@@ -1446,9 +1541,13 @@ function connect() {
         await Promise.all([
           chrome.debugger.sendCommand({tabId}, "Emulation.setFocusEmulationEnabled", {enabled: true}).catch(() => {}),
           chrome.debugger.sendCommand({tabId}, "Page.enable", {}).catch(() => {}),
+          chrome.debugger.sendCommand({tabId}, "Page.setLifecycleEventsEnabled", {enabled: true}).catch(() => {}),
+          chrome.debugger.sendCommand({tabId}, "Runtime.enable", {}).catch(() => {}),
         ]);
         recordSetupCommand(tabId, "Emulation.setFocusEmulationEnabled", {enabled: true});
         recordSetupCommand(tabId, "Page.enable", {});
+        recordSetupCommand(tabId, "Page.setLifecycleEventsEnabled", {enabled: true});
+        recordSetupCommand(tabId, "Runtime.enable", {});
         badgeStates.set(tabId, "active");
         void syncTabVisuals(tabId).catch(() => {});
         return null;
@@ -1456,9 +1555,14 @@ function connect() {
         tabReattachStates.delete(tabId);
         tabInputQueues.delete(tabId);
         if (attached.has(tabId)) {
-          await chrome.debugger.detach({tabId});
-          attached.delete(tabId);
-          frames.delete(tabId);
+          try {
+            await chrome.debugger.detach({tabId});
+          } catch (err) {
+            if (!isBenignMissingTabError(err)) throw err;
+          } finally {
+            attached.delete(tabId);
+            frames.delete(tabId);
+          }
         }
         void hideTabCursor(tabId).catch(() => {});
         if (badgeStates.get(tabId) === "active") {
@@ -1697,7 +1801,7 @@ function connect() {
     disconnectActive = null;
     void chrome.action.setBadgeText({text: manualDisconnect ? "OFF" : ""});
     void chrome.action.setTitle?.({title: "Portable Browser Bridge (Disconnected — click to connect)"});
-    chrome.tabs.onRemoved.removeListener(forget);
+    chrome.tabs.onRemoved.removeListener(onTabRemoved);
     chrome.tabs.onCreated?.removeListener(onTabCreated);
     chrome.tabs.onUpdated?.removeListener(onTabUpdated);
     chrome.tabs.onActivated?.removeListener(onTabActivated);

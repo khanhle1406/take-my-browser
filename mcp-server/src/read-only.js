@@ -6,7 +6,7 @@ import { parse } from "acorn";
  */
 const mutatingMethods = new Set([
   "addEventListener", "after", "append", "appendChild", "beforescriptexecute", "before", "blur",
-  "checkValidity", "clear", "click", "close", "dispatchEvent", "execCommand", "focus",
+  "clear", "click", "close", "dispatchEvent", "execCommand", "focus",
   "insertAdjacentElement", "insertAdjacentHTML", "insertAdjacentText", "insertBefore", "open",
   "prepend", "remove", "removeAttribute", "removeAttributeNS", "removeChild", "replaceChild",
   "replaceWith", "reportValidity", "requestFullscreen", "requestPointerLock", "requestSubmit",

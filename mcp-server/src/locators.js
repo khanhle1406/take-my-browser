@@ -466,13 +466,31 @@ const SHARED_LOCATOR_RESOLVER = `
     "[data-radix-popper-content-wrapper]"
   ].join(",");
 
+  const isFixedHighZOverlay = (el) => {
+    if (!el || el.nodeType !== 1) return false;
+    const win = el.ownerDocument?.defaultView || window;
+    let cur = el;
+    for (let depth = 0; cur && cur.nodeType === 1 && depth < 12; cur = cur.parentElement, depth++) {
+      if (cur === document.body || cur === document.documentElement) break;
+      const cs = win.getComputedStyle?.(cur);
+      if (!cs || cs.position !== "fixed") continue;
+      const z = Number.parseInt(cs.zIndex, 10);
+      if (!Number.isFinite(z) || z < 40) continue;
+      const r = cur.getBoundingClientRect();
+      if (r.width >= 200 && r.height >= 120 && isVisibleEl(cur)) return true;
+    }
+    return false;
+  };
+
   const filterActiveOverlay = (list) => {
     if (!Array.isArray(list) || list.length <= 1) return list;
     const inActiveOverlay = list.filter((el) => {
       const ov = el.closest?.(ACTIVE_OVERLAY_SELECTOR);
       return Boolean(ov && isVisibleEl(ov));
     });
-    return inActiveOverlay.length > 0 && inActiveOverlay.length < list.length ? inActiveOverlay : list;
+    if (inActiveOverlay.length > 0 && inActiveOverlay.length < list.length) return inActiveOverlay;
+    const inFixedModal = list.filter((el) => isFixedHighZOverlay(el));
+    return inFixedModal.length > 0 && inFixedModal.length < list.length ? inFixedModal : list;
   };
 
   const COMPAT_CLICK_ROLES = new Set(["button", "link", "menuitem", "option", "radio", "tab", "gridcell", "switch"]);
@@ -520,11 +538,13 @@ const SHARED_LOCATOR_RESOLVER = `
     if (!leaf) return null;
     if (leaf.startsWith("any=")) {
       const m = parseValueMatcher(leaf.slice(4), false);
-      return m.regex || !m.target ? null : { target: m.target, kind: "any", fromAny: true };
+      if (m.regex) return { regex: m.regex, kind: "any", fromAny: true };
+      return m.target ? { target: m.target, kind: "any", fromAny: true } : null;
     }
     if (leaf.startsWith("text=")) {
       const m = parseValueMatcher(leaf.slice(5), false);
-      return m.regex || m.exact || !m.target ? null : { target: m.target, kind: "text", fromAny: false };
+      if (m.regex) return { regex: m.regex, kind: "text", fromAny: false };
+      return m.exact || !m.target ? null : { target: m.target, kind: "text", fromAny: false };
     }
     if (leaf.startsWith("role=")) {
       const m = /^([a-zA-Z0-9_-]+)([\\s\\S]*)$/.exec(leaf.slice(5));
@@ -539,7 +559,12 @@ const SHARED_LOCATOR_RESOLVER = `
         if (attr[1] === "exact") exactFlag = attr[2];
         rest = rest.slice(attr[0].length);
       }
-      if (!rawName || rawName.startsWith("/") || exactFlag !== "false") return null;
+      if (!rawName) return null;
+      if (rawName.startsWith("/")) {
+        const regex = parseRegexLiteral(rawName);
+        return regex ? { regex, kind: "role", fromAny: false } : null;
+      }
+      if (exactFlag !== "false") return null;
       const target = unquote(rawName);
       return target ? { target, kind: "role", fromAny: false } : null;
     }
@@ -861,7 +886,7 @@ const SHARED_LOCATOR_RESOLVER = `
   };
 `;
 
-export const LOCATOR_RUNTIME_VERSION = 12;
+export const LOCATOR_RUNTIME_VERSION = 13;
 
 const SHARED_RUNNER_CORE = `
   const isDisabledEl = (el) => !!(el.matches?.(":disabled") || el.getAttribute?.("aria-disabled") === "true");
@@ -1072,7 +1097,10 @@ const SHARED_RUNNER_CORE = `
           nodes = nonShadowInputs;
         }
       }
-      if (nodes.length > 1 && !force && ["point", "click", "hover", "focus", "check", "uncheck", "selectText"].includes(mutation)) {
+      if (nodes.length > 1 && !force && [
+        "point", "click", "hover", "focus", "check", "uncheck", "selectText",
+        "fill", "clear", "select", "text", "innerText", "value", "box", "scrollTo", "scrollBy", "scrollCollect",
+      ].includes(mutation)) {
         const visibleNodes = nodes.filter(isVisibleEl);
         if (visibleNodes.length > 0 && visibleNodes.length < nodes.length) {
           nodes = visibleNodes;
@@ -1111,6 +1139,15 @@ const SHARED_RUNNER_CORE = `
           nodes = filterActiveOverlay(nodes);
         }
         const looseQuery = extractLooseNameQuery(raw);
+        const primaryLabelOf = (el) => {
+          const direct = (el.getAttribute?.("aria-label") || el.getAttribute?.("placeholder") || el.getAttribute?.("name") || "").trim();
+          const full = accessibleNameOf(el);
+          const firstSegment = full
+            .split(/\\r?\\n|\\s+\\d+\\s*\\/\\s*\\d+\\b|\\.\\s+|\\s[-–—]\\s/)[0]
+            .replace(/\\s+/g, " ")
+            .trim();
+          return { direct, firstSegment, full: full.replace(/\\s+/g, " ").trim() };
+        };
         if (nodes.length > 1 && looseQuery?.target) {
           const wantNorm = looseQuery.target.replace(/\\s+/g, " ").trim().toLowerCase();
           const exactMatches = nodes.filter((el) => {
@@ -1124,6 +1161,27 @@ const SHARED_RUNNER_CORE = `
           });
           if (exactMatches.length === 1) {
             nodes = [exactMatches[0]];
+          } else if (nodes.length > 1) {
+            const primaryMatches = nodes.filter((el) => {
+              const p = primaryLabelOf(el);
+              return (
+                p.direct.toLowerCase() === wantNorm ||
+                p.firstSegment.toLowerCase() === wantNorm ||
+                p.firstSegment.toLowerCase().startsWith(wantNorm)
+              );
+            });
+            if (primaryMatches.length === 1) {
+              nodes = [primaryMatches[0]];
+            }
+          }
+        } else if (nodes.length > 1 && looseQuery?.regex) {
+          const rx = looseQuery.regex;
+          const primaryMatches = nodes.filter((el) => {
+            const p = primaryLabelOf(el);
+            return (p.direct && rx.test(p.direct)) || (p.firstSegment && rx.test(p.firstSegment));
+          });
+          if (primaryMatches.length === 1) {
+            nodes = [primaryMatches[0]];
           }
         }
       }
@@ -1499,13 +1557,62 @@ const SHARED_RUNNER_CORE = `
         return { count: 1, selected: selected.map((o) => o.value), ...cursorPt(element) };
       }
 
-      if (!force && !isVisibleEl(element)) return fail("Locator matched a hidden element: " + raw, "not_visible", true);
+      let hitTargetEl = element;
+      const isCheckableInput = typeof HTMLInputElement !== "undefined" &&
+        element instanceof HTMLInputElement &&
+        (element.type === "radio" || element.type === "checkbox");
+      if (isCheckableInput) {
+        const curRect = element.getBoundingClientRect();
+        if (!isVisibleEl(element) || curRect.width <= 0 || curRect.height <= 0) {
+          const lblCandidates = [];
+          if (element.labels) lblCandidates.push(...Array.from(element.labels));
+          const closestLbl = element.closest?.("label");
+          if (closestLbl && !lblCandidates.includes(closestLbl)) lblCandidates.push(closestLbl);
+          if (element.id) {
+            try {
+              const byFor = (element.ownerDocument || document).querySelector('label[for="' + CSS.escape(element.id) + '"]');
+              if (byFor && !lblCandidates.includes(byFor)) lblCandidates.push(byFor);
+            } catch (_e) {}
+          }
+          const visLabel = lblCandidates.find((lbl) => {
+            if (!isVisibleEl(lbl)) return false;
+            const lr = lbl.getBoundingClientRect();
+            return lr.width > 0 && lr.height > 0;
+          }) || null;
+          if (visLabel) hitTargetEl = visLabel;
+        }
+      }
+      if (!force && !isVisibleEl(hitTargetEl)) return fail("Locator matched a hidden element: " + raw, "not_visible", true);
       if (!force && isDisabledEl(element)) return fail("Element is disabled: " + raw, "disabled", true);
-      element.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
-      const rect = element.getBoundingClientRect();
-      if (rect.width <= 0 || rect.height <= 0) return fail("Locator matched an element with no visible box: " + raw, "not_visible", true);
+      hitTargetEl.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+      const rect = hitTargetEl.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) {
+        if (force && (mutation === "point" || mutation === "click" || mutation === "check" || mutation === "uncheck")) {
+          if (mutation === "check" || mutation === "uncheck") {
+            const want = mutation === "check";
+            if (isCheckableInput && Boolean(element.checked) !== want) {
+              element.click();
+              if (Boolean(element.checked) !== want) {
+                element.checked = want;
+                element.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+                element.dispatchEvent(new Event("change", { bubbles: true }));
+              }
+            }
+            return {
+              count: 1,
+              domClicked: true,
+              changed: true,
+              checked: want,
+              visibilityState: document.visibilityState,
+            };
+          }
+          if (typeof element.click === "function") element.click();
+          return { count: 1, domClicked: true, visibilityState: document.visibilityState };
+        }
+        return fail("Locator matched an element with no visible box: " + raw, "not_visible", true);
+      }
 
-      const doc = element.ownerDocument || document;
+      const doc = hitTargetEl.ownerDocument || document;
       const win = doc.defaultView || window;
       const vv = win.visualViewport;
       const ox = vv?.offsetLeft ?? 0;
@@ -1536,15 +1643,42 @@ const SHARED_RUNNER_CORE = `
         (typeof HTMLTextAreaElement !== "undefined" && element instanceof HTMLTextAreaElement)
           ? element
           : null;
-      const accepted = new Set([element, ...(control?.labels ? Array.from(control.labels) : [])]);
-      const rootInteractive = element.closest?.('a,button,input,select,textarea,summary,[role="button"],[role="link"],[role="checkbox"],[role="radio"],[role="switch"],[role="menuitem"],[role="tab"],[role="option"]');
+      const accepted = new Set([element, hitTargetEl, ...(control?.labels ? Array.from(control.labels) : [])]);
+      const rootInteractive = hitTargetEl.closest?.('a,button,input,select,textarea,summary,[role="button"],[role="link"],[role="checkbox"],[role="radio"],[role="switch"],[role="menuitem"],[role="tab"],[role="option"]');
       if (rootInteractive) accepted.add(rootInteractive);
+      const isEditableTarget = Boolean(
+        element.isContentEditable ||
+        element.getAttribute?.("contenteditable") === "true" ||
+        element.getAttribute?.("role") === "textbox" ||
+        element.tagName?.toLowerCase() === "input" ||
+        element.tagName?.toLowerCase() === "textarea"
+      );
+      const isPlaceholderOverlayForEditable = (node) => {
+        if (!isEditableTarget || !node || node.nodeType !== 1) return false;
+        const tag = node.tagName?.toLowerCase() || "";
+        if (!["span", "div", "p", "label"].includes(tag)) return false;
+        const role = (node.getAttribute?.("role") || "").toLowerCase();
+        if (role && !["presentation", "none", "generic"].includes(role)) return false;
+        if (node.closest?.('button,a,[role="button"],[role="link"],[role="dialog"],[role="alertdialog"],[role="menu"]')) return false;
+        const cs = win.getComputedStyle?.(node);
+        if (cs && cs.pointerEvents === "none") return true;
+        const hr = node.getBoundingClientRect();
+        const withinBox = hr.width > 0 && hr.height > 0 &&
+          hr.left >= rect.left - 8 && hr.right <= rect.right + 8 &&
+          hr.top >= rect.top - 8 && hr.bottom <= rect.bottom + 8;
+        if (!withinBox) return false;
+        let p = node.parentElement;
+        for (let d = 0; p && d < 5; d++, p = p.parentElement) {
+          if (p.contains(element)) return true;
+        }
+        return false;
+      };
       const matchesTarget = (node) => {
         for (let cur = node; cur; cur = cur.parentNode || cur.host) {
           if (accepted.has(cur)) return true;
           if (cur.assignedSlot && accepted.has(cur.assignedSlot)) return true;
         }
-        return false;
+        return isPlaceholderOverlayForEditable(node);
       };
 
       const points = [
@@ -1677,6 +1811,7 @@ const SHARED_RUNNER_CORE = `
         width: rect.width,
         height: rect.height,
         hitTag: firstHitTag,
+        visibilityState: document.visibilityState,
         ...(mutation === "check" || mutation === "uncheck"
           ? { changed: true, checked: mutation === "check" }
           : {}),
@@ -1755,8 +1890,12 @@ const SHARED_RUNNER_CORE = `
  * Install or verify the persistent in-page locator runtime (`globalThis.__buRt`).
  * @returns {string}
  */
+/** @type {string | null} */
+let cachedLocatorRuntimeInstallExpr = null;
+
 export function locatorRuntimeInstallExpression() {
-  return `(() => {
+  if (cachedLocatorRuntimeInstallExpr !== null) return cachedLocatorRuntimeInstallExpr;
+  cachedLocatorRuntimeInstallExpr = `(() => {
     if (globalThis.__buRt && globalThis.__buRt.v === ${LOCATOR_RUNTIME_VERSION}) {
       return { installed: true, v: ${LOCATOR_RUNTIME_VERSION} };
     }
@@ -1811,6 +1950,7 @@ export function locatorRuntimeInstallExpression() {
     });
     return { installed: true, v: ${LOCATOR_RUNTIME_VERSION} };
   })()`;
+  return cachedLocatorRuntimeInstallExpr;
 }
 
 /**
@@ -1945,8 +2085,17 @@ export function locatorResolveNodeExpression(selector, { sameOriginFrames = null
     ${SHARED_LOCATOR_RESOLVER}
     const resolvedFrame = resolveSameOriginTargetRoot(sameOriginFrames);
     if (resolvedFrame.error) throw new Error(resolvedFrame.error);
-    const nodes = resolvePipeline(resolvedFrame.root, raw);
+    let nodes = resolvePipeline(resolvedFrame.root, raw);
     if (nodes.length === 0) throw new Error("Locator did not match any element: " + raw);
+    if (nodes.length > 1 && !String(raw).includes("visible=false")) {
+      const visibleNodes = nodes.filter(isVisibleEl);
+      if (visibleNodes.length > 0 && visibleNodes.length < nodes.length) {
+        nodes = visibleNodes;
+      }
+      if (nodes.length > 1) {
+        nodes = filterActiveOverlay(nodes);
+      }
+    }
     if (nodes.length > 1) throw new Error("Locator matched " + nodes.length + " elements: " + raw);
     return nodes[0];
   })()`;
